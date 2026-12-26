@@ -1,6 +1,9 @@
 from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field
+
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+
 
 class SignupRequest(BaseModel):
     email: EmailStr
@@ -10,9 +13,11 @@ class SignupRequest(BaseModel):
     allergens: list[str] = Field(default_factory=list)
     budget: int = Field(default=500, ge=1, le=100000)
 
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
 
 class ProfileUpdate(BaseModel):
     city: str | None = Field(default=None, min_length=2, max_length=80)
@@ -23,18 +28,22 @@ class ProfileUpdate(BaseModel):
     address_lat: float | None = Field(default=None, ge=-90, le=90)
     address_lng: float | None = Field(default=None, ge=-180, le=180)
 
+
 class EvalTokenRequest(BaseModel):
     diet: Diet
     allergens: list[str] = Field(default_factory=list)
     city: str = Field(min_length=2, max_length=80)
     budget: int = Field(default=500, ge=1, le=100000)
 
+
 class CartItemRequest(BaseModel):
     dish_id: str = Field(min_length=5, max_length=8)
     quantity: int = Field(default=1, ge=1, le=99)
 
+
 class QuantityUpdate(BaseModel):
     quantity: int = Field(ge=1, le=99)
+
 
 class SearchFilters(BaseModel):
     city: str | None = None

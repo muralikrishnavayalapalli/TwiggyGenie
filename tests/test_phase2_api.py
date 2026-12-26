@@ -1,16 +1,29 @@
 from uuid import uuid4
+
 from fastapi.testclient import TestClient
+
 from app.main import app
 
 client = TestClient(app)
 
+
 def signup(city="Bengaluru"):
-    return client.post("/api/auth/signup", json={
-        "email": f"{uuid4()}@example.com", "password": "securepass123",
-        "city": city, "diet": "veg", "allergens": [], "budget": 500})
+    return client.post(
+        "/api/auth/signup",
+        json={
+            "email": f"{uuid4()}@example.com",
+            "password": "securepass123",
+            "city": city,
+            "diet": "veg",
+            "allergens": [],
+            "budget": 500,
+        },
+    )
+
 
 def headers(token):
     return {"Authorization": f"Bearer {token}"}
+
 
 def test_signup_login_profile_and_eval_token():
     created = signup()
@@ -18,16 +31,28 @@ def test_signup_login_profile_and_eval_token():
     payload = created.json()
     assert payload["token_type"] == "bearer"
     assert client.get("/api/auth/profile", headers=headers(payload["token"])).status_code == 200
-    login = client.post("/api/auth/login", json={"email": payload["profile"]["email"],
-                                                  "password": "securepass123"})
+    login = client.post(
+        "/api/auth/login", json={"email": payload["profile"]["email"], "password": "securepass123"}
+    )
     assert login.status_code == 200
-    changed = client.patch("/api/auth/profile", headers=headers(payload["token"]),
-                           json={"budget": 850, "address": "Test road"})
+    changed = client.patch(
+        "/api/auth/profile",
+        headers=headers(payload["token"]),
+        json={"budget": 850, "address": "Test road"},
+    )
     assert changed.json()["budget"] == 850
-    eval_response = client.post("/api/eval/token", json={
-        "diet": "veg", "allergens": ["peanut"], "city": "Hyderabad", "budget": 500})
+    eval_response = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": ["peanut"], "city": "Hyderabad", "budget": 500},
+    )
     assert eval_response.status_code == 200
-    assert client.get("/api/auth/profile", headers=headers(eval_response.json()["token"])).json()["city"] == "Hyderabad"
+    assert (
+        client.get("/api/auth/profile", headers=headers(eval_response.json()["token"])).json()[
+            "city"
+        ]
+        == "Hyderabad"
+    )
+
 
 def test_search_menu_cart_order_and_restart_safe_status():
     user = signup().json()
@@ -41,8 +66,14 @@ def test_search_menu_cart_order_and_restart_safe_status():
     order = client.post("/api/orders", headers=auth).json()
     assert order["status"] == "PLACED"
     assert client.get(f"/api/orders/{order['id']}", headers=auth).json()["status"] in {
-        "PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"}
+        "PLACED",
+        "ACCEPTED",
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+    }
     assert client.get("/api/cart", headers=auth).json()["total"] == 0
+
 
 def test_user_cannot_read_or_change_another_users_cart_or_order():
     user_a, user_b = signup().json(), signup().json()
@@ -50,11 +81,15 @@ def test_user_cannot_read_or_change_another_users_cart_or_order():
     client.post("/api/cart/items", headers=auth_b, json={"dish_id": "D0001", "quantity": 1})
     order_b = client.post("/api/orders", headers=auth_b).json()
     assert client.get("/api/cart", headers=auth_a).json()["items"] == []
-    assert client.patch("/api/cart/items/D0001", headers=auth_a, json={"quantity": 7}).status_code == 404
+    assert (
+        client.patch("/api/cart/items/D0001", headers=auth_a, json={"quantity": 7}).status_code
+        == 404
+    )
     assert client.delete("/api/cart/items/D0001", headers=auth_a).status_code == 404
     assert client.get(f"/api/orders/{order_b['id']}", headers=auth_a).status_code == 404
     assert client.post(f"/api/orders/{order_b['id']}/cancel", headers=auth_a).status_code == 404
     assert client.get(f"/api/orders/{order_b['id']}", headers=auth_b).status_code == 200
+
 
 def test_checkout_requires_items():
     auth = headers(signup().json()["token"])

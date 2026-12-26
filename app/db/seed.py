@@ -17,14 +17,24 @@ def seed() -> None:
     restaurants = load_json("restaurants.json")
     dishes = load_json("dishes.json")
     with SessionLocal.begin() as session:
-        session.execute(insert(Restaurant).values(restaurants).on_conflict_do_update(
-            index_elements=["id"], set_={key: insert(Restaurant).excluded[key]
-            for key in restaurants[0] if key != "id"}
-        ))
-        session.execute(insert(Dish).values(dishes).on_conflict_do_update(
-            index_elements=["id"], set_={key: insert(Dish).excluded[key]
-            for key in dishes[0] if key != "id"}
-        ))
+        session.execute(
+            insert(Restaurant)
+            .values(restaurants)
+            .on_conflict_do_update(
+                index_elements=["id"],
+                set_={
+                    key: insert(Restaurant).excluded[key] for key in restaurants[0] if key != "id"
+                },
+            )
+        )
+        session.execute(
+            insert(Dish)
+            .values(dishes)
+            .on_conflict_do_update(
+                index_elements=["id"],
+                set_={key: insert(Dish).excluded[key] for key in dishes[0] if key != "id"},
+            )
+        )
 
 
 if __name__ == "__main__":

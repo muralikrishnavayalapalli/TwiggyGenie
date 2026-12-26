@@ -8,6 +8,6 @@ COPY alembic ./alembic
 COPY data ./data
 COPY alembic.ini .
 COPY start.sh .
-RUN chmod +x start.sh
+RUN sed -i 's/\r$//' start.sh && chmod +x start.sh
 EXPOSE 8000
 CMD ["./start.sh"]

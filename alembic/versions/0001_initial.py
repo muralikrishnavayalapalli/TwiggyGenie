@@ -9,7 +9,8 @@ depends_on = None
 
 
 def upgrade():
-    op.create_table("restaurants",
+    op.create_table(
+        "restaurants",
         sa.Column("id", sa.String(8), primary_key=True),
         sa.Column("name", sa.String(160), nullable=False),
         sa.Column("city", sa.String(80), nullable=False, index=True),
@@ -20,8 +21,10 @@ def upgrade():
         sa.Column("rating", sa.Float(), nullable=False),
         sa.Column("open_hours", sa.String(20), nullable=False),
         sa.Column("is_open", sa.Boolean(), nullable=False),
-        sa.Column("price_band", sa.Integer(), nullable=False))
-    op.create_table("dishes",
+        sa.Column("price_band", sa.Integer(), nullable=False),
+    )
+    op.create_table(
+        "dishes",
         sa.Column("id", sa.String(8), primary_key=True),
         sa.Column("restaurant_id", sa.String(8), sa.ForeignKey("restaurants.id"), nullable=False),
         sa.Column("name", sa.String(160), nullable=False, index=True),
@@ -31,7 +34,8 @@ def upgrade():
         sa.Column("allergens", postgresql.ARRAY(sa.String()), nullable=False),
         sa.Column("price", sa.Integer(), nullable=False),
         sa.Column("prep_minutes", sa.Integer(), nullable=False),
-        sa.Column("rating", sa.Float(), nullable=False))
+        sa.Column("rating", sa.Float(), nullable=False),
+    )
     op.create_index("ix_dishes_restaurant_id", "dishes", ["restaurant_id"])
 
 
