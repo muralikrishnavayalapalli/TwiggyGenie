@@ -6,18 +6,27 @@ class Settings(BaseSettings):
     delivery_speed_kmh: float = 20.0
     road_factor: float = 1.3
     app_timezone: str = "Asia/Kolkata"
-    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,*.onrender.com"
-    mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*,https://*.onrender.com"
+    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
+    mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*"
+
+    render_external_hostname: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
     def mcp_hosts(self) -> list[str]:
-        return [host.strip() for host in self.mcp_allowed_hosts.split(",") if host.strip()]
+        hosts = [host.strip() for host in self.mcp_allowed_hosts.split(",") if host.strip()]
+        # Render sets this variable. The SDK does not accept wildcard subdomains.
+        if self.render_external_hostname:
+            hosts.append(self.render_external_hostname)
+        return hosts
 
     @property
     def mcp_origins(self) -> list[str]:
-        return [origin.strip() for origin in self.mcp_allowed_origins.split(",") if origin.strip()]
+        origins = [item.strip() for item in self.mcp_allowed_origins.split(",") if item.strip()]
+        if self.render_external_hostname:
+            origins.append(f"https://{self.render_external_hostname}")
+        return origins
 
 
 settings = Settings()

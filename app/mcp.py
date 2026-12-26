@@ -7,9 +7,11 @@ from typing import Literal
 from fastapi import HTTPException
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
 from app.clock import current_time
+from app.config import settings
 from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
 from app.services.commerce import add_cart_item, cart_payload, get_cart, order_payload, owned_order
@@ -20,7 +22,15 @@ from app.services.commerce import preview_order as preview_order_service
 from app.services.commerce import search_restaurants as search_restaurants_service
 
 bearer_token: ContextVar[str | None] = ContextVar("mcp_bearer_token", default=None)
-mcp = FastMCP("Twiggy Genie")
+mcp = FastMCP(
+    "Twiggy Genie",
+    # Each request authenticates on its own, so no session can carry another user's identity.
+    stateless_http=True,
+    transport_security=TransportSecuritySettings(
+        allowed_hosts=settings.mcp_hosts,
+        allowed_origins=settings.mcp_origins,
+    ),
+)
 
 
 class RestaurantResult(BaseModel):

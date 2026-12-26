@@ -3,7 +3,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from mcp.server.transport_security import TransportSecuritySettings
 
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
@@ -12,18 +11,11 @@ from app.api.health import router as health_router
 from app.api.orders import router as orders_router
 from app.api.restaurants import router as restaurants_router
 from app.clock import current_time
-from app.config import settings
 from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
 from app.mcp import bearer_token, mcp
 
-mcp_app = mcp.streamable_http_app(
-    streamable_http_path="/mcp",
-    transport_security=TransportSecuritySettings(
-        allowed_hosts=settings.mcp_hosts,
-        allowed_origins=settings.mcp_origins,
-    ),
-)
+mcp_app = mcp.streamable_http_app()
 
 
 @asynccontextmanager
