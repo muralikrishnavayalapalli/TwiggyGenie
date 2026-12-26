@@ -43,7 +43,7 @@ def _latest_preview(messages):
                 continue
         if message.get("role") == "assistant" and content.startswith("MCP tool result: preview_order "):
             try:
-                result = json.loads(content.partition(" ")[2].partition(" ")[2])
+                result = json.loads(content.removeprefix("MCP tool result: preview_order "))
                 if "confirmation_id" in result and "total" in result:
                     return result
             except (TypeError, ValueError):
@@ -146,7 +146,7 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                         }
                         yield {"event": "tool_result", "data": {"name": name, "result": result, "blocked": True}}
                     else:
-                        result = await mcp_client.call_tool(name, arguments)
+                        try:\n                        result = await mcp_client.call_tool(name, arguments)\n                    except RuntimeError as exc:\n                        result = {"code": "TOOL_ERROR", "message": str(exc)}
                         yield {"event": "tool_result", "data": {"name": name, "result": result}}
                 elif name == "preview_order":
                     explicit_amount_approval = _clear_approval(user_text, _latest_preview(history))
