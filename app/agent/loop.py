@@ -146,7 +146,9 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                         }
                         yield {"event": "tool_result", "data": {"name": name, "result": result, "blocked": True}}
                     else:
-                        try:\n                            result = await mcp_client.call_tool(name, arguments)\n                        except RuntimeError as exc:\n                            result = {"code": "TOOL_ERROR", "message": str(exc)}
+                        try:
+                            result = await mcp_client.call_tool(name, arguments)
+                        except RuntimeError as exc:\n                            result = {"code": "TOOL_ERROR", "message": str(exc)}
                         yield {"event": "tool_result", "data": {"name": name, "result": result}}
                 elif name == "preview_order":
                     explicit_amount_approval = _clear_approval(user_text, _latest_preview(history))
@@ -166,7 +168,8 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                     result = await mcp_client.call_tool(name, arguments)
                     yield {"event": "tool_result", "data": {"name": name, "result": result}}
 
-                if isinstance(result, dict) and "items" in result and "total" in result:\n                    yield {"event": "cart", "data": result}\n                tool_content = json.dumps(result, ensure_ascii=False)
+                if isinstance(result, dict) and "items" in result and "total" in result:
+                    yield {"event": "cart", "data": result}\n                tool_content = json.dumps(result, ensure_ascii=False)
                 messages.append(
                     {
                         "role": "tool",
