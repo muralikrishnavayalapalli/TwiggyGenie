@@ -142,7 +142,10 @@ def search_restaurants(
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
 ) -> list[RestaurantResult]:
-    """Search restaurants and matching dishes with dietary, price, rating, ETA, and spice filters."""
+    """Search restaurants and matching dishes.
+
+    Supports dietary, price, rating, ETA, and spice filters.
+    """
     return _run_service(
         lambda session, user, now: search_restaurants_service(
             session,
