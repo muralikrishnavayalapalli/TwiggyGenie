@@ -1,15 +1,14 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.api.health import get_db
 from app.clock import current_time
-from app.db.models import Restaurant, User
+from app.db.models import User
 from app.schemas import SearchFilters
 from app.security import current_user
-from app.services.commerce import search_restaurants
+from app.services.commerce import get_menu, search_restaurants
 
 router = APIRouter(prefix="/restaurants", tags=["restaurants"])
 
@@ -31,6 +30,7 @@ def search(
         filters.min_rating,
         filters.max_eta_minutes,
         filters.query,
+        filters.min_spice_level,
         now,
     )
 
@@ -39,32 +39,4 @@ def search(
 def restaurant_menu(
     restaurant_id: str, user: User = Depends(current_user), session: Session = Depends(get_db)
 ):
-    restaurant = session.scalar(
-        select(Restaurant)
-        .where(Restaurant.id == restaurant_id)
-        .options(selectinload(Restaurant.dishes))
-    )
-    if restaurant is None:
-        raise HTTPException(404, "Restaurant not found")
-    return {
-        "id": restaurant.id,
-        "name": restaurant.name,
-        "city": restaurant.city,
-        "cuisine": restaurant.cuisine,
-        "rating": restaurant.rating,
-        "is_open": restaurant.is_open,
-        "menu": [
-            {
-                "id": d.id,
-                "name": d.name,
-                "veg_type": d.veg_type,
-                "jain_friendly": d.jain_friendly,
-                "spice_level": d.spice_level,
-                "allergens": d.allergens,
-                "price": d.price,
-                "prep_minutes": d.prep_minutes,
-                "rating": d.rating,
-            }
-            for d in restaurant.dishes
-        ],
-    }
+    return get_menu(session, user, restaurant_id)
