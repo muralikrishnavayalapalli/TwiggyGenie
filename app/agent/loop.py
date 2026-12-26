@@ -166,7 +166,7 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                     result = await mcp_client.call_tool(name, arguments)
                     yield {"event": "tool_result", "data": {"name": name, "result": result}}
 
-                tool_content = json.dumps(result, ensure_ascii=False)
+                if isinstance(result, dict) and "items" in result and "total" in result:\n                    yield {"event": "cart", "data": result}\n                tool_content = json.dumps(result, ensure_ascii=False)
                 messages.append(
                     {
                         "role": "tool",
