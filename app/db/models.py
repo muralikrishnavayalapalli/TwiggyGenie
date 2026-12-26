@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,11 +40,8 @@ class Dish(Base):
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (
-        UniqueConstraint("email", name="users_email_key"),
-    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    email: Mapped[str] = mapped_column(String(254), index=True)
+    email: Mapped[str] = mapped_column(String(254),unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
     diet: Mapped[str] = mapped_column(String(20), default="veg")
     allergens: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
@@ -66,11 +63,8 @@ class AuthToken(Base):
 
 class Cart(Base):
     __tablename__ = "carts"
-    __table_args__ = (
-        UniqueConstraint("user_id", name="carts_user_id_key"),
-    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     items: Mapped[list["CartItem"]] = relationship(
