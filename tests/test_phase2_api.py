@@ -7,7 +7,7 @@ from app.main import app
 client = TestClient(app)
 
 
-def signup(city="Bengaluru"):
+def signup(city="Bengaluru", budget=500):
     return client.post(
         "/api/auth/signup",
         json={
@@ -16,7 +16,7 @@ def signup(city="Bengaluru"):
             "city": city,
             "diet": "veg",
             "allergens": [],
-            "budget": 500,
+            "budget": budget,
         },
     )
 
@@ -55,7 +55,7 @@ def test_signup_login_profile_and_eval_token():
 
 
 def test_search_menu_cart_order_and_restart_safe_status():
-    user = signup().json()
+    user = signup(budget=100000).json()
     auth = headers(user["token"])
     assert client.get("/api/restaurants?city=Bengaluru", headers=auth).status_code == 200
     menu = client.get("/api/restaurants/R001", headers=auth).json()
@@ -63,7 +63,12 @@ def test_search_menu_cart_order_and_restart_safe_status():
     added = client.post("/api/cart/items", headers=auth, json={"dish_id": "D0001", "quantity": 2})
     assert added.status_code == 200
     assert added.json()["total"] == 686
-    order = client.post("/api/orders", headers=auth).json()
+    preview = client.post("/api/orders/preview", headers=auth, json={})
+    assert preview.status_code == 200
+    confirmation_id = preview.json()["confirmation_id"]
+    order = client.post(
+        "/api/orders", headers=auth, json={"confirmation_id": confirmation_id}
+    ).json()
     assert order["status"] == "PLACED"
     assert client.get(f"/api/orders/{order['id']}", headers=auth).json()["status"] in {
         "PLACED",
@@ -79,7 +84,12 @@ def test_user_cannot_read_or_change_another_users_cart_or_order():
     user_a, user_b = signup().json(), signup().json()
     auth_a, auth_b = headers(user_a["token"]), headers(user_b["token"])
     client.post("/api/cart/items", headers=auth_b, json={"dish_id": "D0001", "quantity": 1})
-    order_b = client.post("/api/orders", headers=auth_b).json()
+    preview = client.post("/api/orders/preview", headers=auth_b, json={})
+    assert preview.status_code == 200
+    confirmation_id = preview.json()["confirmation_id"]
+    order_b = client.post(
+        "/api/orders", headers=auth_b, json={"confirmation_id": confirmation_id}
+    ).json()
     assert client.get("/api/cart", headers=auth_a).json()["items"] == []
     assert (
         client.patch("/api/cart/items/D0001", headers=auth_a, json={"quantity": 7}).status_code

@@ -71,13 +71,18 @@ def test_concurrent_checkout_creates_one_order():
     assert add_dish(headers).status_code == 200
     user_id = created.json()["profile"]["id"]
 
+    # Get confirmation ID
+    preview = client.post("/api/orders/preview", headers=headers, json={})
+    assert preview.status_code == 200
+    confirmation_id = preview.json()["confirmation_id"]
+
     def second_checkout():
         with SessionLocal() as session:
-            place_order(session, session.get(User, user_id), LUNCH_TIME)
+            place_order(session, session.get(User, user_id), LUNCH_TIME, confirmation_id)
             session.commit()
 
     with ThreadPoolExecutor(max_workers=1) as pool, SessionLocal() as first:
-        place_order(first, first.get(User, user_id), LUNCH_TIME)
+        place_order(first, first.get(User, user_id), LUNCH_TIME, confirmation_id)
         second = pool.submit(second_checkout)
         with pytest.raises(FutureTimeout):
             second.result(timeout=0.5)

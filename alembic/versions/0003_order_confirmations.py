@@ -6,6 +6,7 @@ down_revision = "0002_commerce"
 branch_labels = None
 depends_on = None
 
+
 def upgrade():
     op.create_table(
         "order_confirmations",
@@ -20,6 +21,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_order_confirmations_user_id", "order_confirmations", ["user_id"])
+
 
 def downgrade():
     op.drop_table("order_confirmations")

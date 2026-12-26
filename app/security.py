@@ -15,7 +15,6 @@ bearer = HTTPBearer(auto_error=False)
 TOKEN_TTL_HOURS = 720
 
 
-
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 180_000).hex()
@@ -29,7 +28,6 @@ def verify_password(password: str, stored: str) -> bool:
         return scheme == "pbkdf2_sha256" and hmac.compare_digest(candidate, digest)
     except ValueError:
         return False
-
 
 
 def issue_token(session: Session, user: User) -> str:
@@ -62,7 +60,6 @@ def current_user(
     if user is None:
         raise HTTPException(401, "Invalid token")
     return user
-
 
 
 def new_user_id() -> str:
