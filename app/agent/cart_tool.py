@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from app.mcp import mcp, _run_service
+from app.mcp import _run_service, mcp
 from app.services.cart_agent import update_cart_item as update_cart_item_service
 
 
