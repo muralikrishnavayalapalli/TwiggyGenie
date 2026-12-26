@@ -6,8 +6,8 @@ class Settings(BaseSettings):
     delivery_speed_kmh: float = 20.0
     road_factor: float = 1.3
     app_timezone: str = "Asia/Kolkata"
-    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,twiggygenie.onrender.com,twiggygenie.onrender.com:*"
-    mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*,https://twiggygenie.onrender.com"
+    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,*.onrender.com"
+    mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*,https://*.onrender.com"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
