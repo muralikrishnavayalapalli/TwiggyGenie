@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
     mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*"
     render_external_hostname: str = ""
+    mcp_base_url: str = "http://localhost:8000/mcp"
 
     llm_base_url: str = ""
     llm_api_key: str = ""
