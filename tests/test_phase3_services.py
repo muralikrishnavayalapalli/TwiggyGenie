@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -42,6 +42,16 @@ def auth(resp):
     return {"Authorization": f"Bearer {resp['token']}"}
 
 
+def add_dish(headers, dish_id="D0001"):
+    return client.post("/api/cart/items", headers=headers, json={"dish_id": dish_id})
+
+
+def preview(headers):
+    response = client.post("/api/orders/preview", headers=headers, json={})
+    assert response.status_code == 200, response.text
+    return response.json()["confirmation_id"]
+
+
 def test_profile_diet_is_search_default():
     resp = client.get("/api/restaurants", headers=auth(signup()), params={})
     assert resp.status_code == 200
@@ -50,69 +60,122 @@ def test_profile_diet_is_search_default():
 def test_diet_violation_rejected_on_add():
     u = signup()
     headers = auth(u)
-    assert (
-        client.post("/api/cart/items", headers=headers, json={"dish_id": "D0002"}).status_code
-        == 422
-    )
+    assert add_dish(headers, "D0002").status_code == 422
 
 
 def test_allergen_violation_rejected_on_add():
     u = signup(allergens=["peanut"])
     headers = auth(u)
-    assert (
-        client.post("/api/cart/items", headers=headers, json={"dish_id": "D0010"}).status_code
-        == 422
-    )
+    assert add_dish(headers, "D0010").status_code == 422
 
 
 def test_preview_rechecks_diet_allergen_and_city_open_rules():
     u = signup()
     headers = auth(u)
-    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001"})
+    add_dish(headers)
     assert client.post("/api/orders/preview", headers=headers, json={}).status_code == 200
 
 
 def test_place_order_requires_confirmation_id():
     u = signup()
     headers = auth(u)
-    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001"})
+    add_dish(headers)
     assert client.post("/api/orders", headers=headers, json={}).status_code == 400
     assert (
-        client.post(
-            "/api/orders", headers=headers, json={"confirmation_id": str(uuid4())}
-        ).status_code
+        client.post("/api/orders", headers=headers, json={"confirmation_id": str(uuid4())}).status_code
         == 409
     )
 
 
 def test_place_order_fails_for_empty_cart():
-    with SessionLocal() as s:
-        user = s.query(User).filter_by(email="absent").first()
-        if user is None:
-            pytest.skip("No fixture user")
-        with pytest.raises(HTTPException):
-            place_order(s, user, NOW, str(uuid4()))
+    u = signup()
+    with SessionLocal() as session:
+        user = session.get(User, u["profile"]["id"])
+        with pytest.raises(HTTPException) as error:
+            place_order(session, user, NOW, str(uuid4()))
+        assert error.value.status_code == 400
 
 
-def test_place_order_fails_if_confirmation_consumed_or_cart_changed():
+def test_confirmation_expired_uses_injected_clock():
     u = signup()
     headers = auth(u)
-    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001"})
-    confirm = client.post("/api/orders/preview", headers=headers, json={}).json()["confirmation_id"]
-    assert (
-        client.post("/api/orders", headers=headers, json={"confirmation_id": confirm}).status_code
-        == 200
+    add_dish(headers)
+    confirmation_id = preview(headers)
+    with SessionLocal() as session:
+        user = session.get(User, u["profile"]["id"])
+        with pytest.raises(HTTPException, match="CONFIRMATION_EXPIRED"):
+            place_order(session, user, NOW + timedelta(minutes=5), confirmation_id)
+
+
+def test_confirmation_reused_is_rejected():
+    u = signup()
+    headers = auth(u)
+    add_dish(headers)
+    confirmation_id = preview(headers)
+    assert client.post(
+        "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
+    ).status_code == 200
+    add_dish(headers)
+    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "CONFIRMATION_ALREADY_USED"
+
+
+def test_confirmation_cannot_be_used_by_another_user():
+    user_a, user_b = signup(), signup()
+    headers_a, headers_b = auth(user_a), auth(user_b)
+    add_dish(headers_a)
+    confirmation_id = preview(headers_a)
+    add_dish(headers_b)
+    response = client.post(
+        "/api/orders", headers=headers_b, json={"confirmation_id": confirmation_id}
     )
-    assert (
-        client.post("/api/orders", headers=headers, json={"confirmation_id": confirm}).status_code
-        == 400
+    assert response.status_code == 409
+    assert response.json()["detail"] == "INVALID_CONFIRMATION"
+
+
+def test_same_total_different_cart_is_rejected():
+    u = signup()
+    headers = auth(u)
+    add_dish(headers, "D0001")
+    confirmation_id = preview(headers)
+    assert client.delete("/api/cart/items/D0001", headers=headers).status_code == 200
+    add_dish(headers, "D0003")
+    assert client.get("/api/cart", headers=headers).json()["total"] == 343
+    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "CART_CHANGED"
+
+
+def test_new_preview_invalidates_older_confirmation():
+    u = signup()
+    headers = auth(u)
+    add_dish(headers)
+    old_confirmation = preview(headers)
+    new_confirmation = preview(headers)
+    assert old_confirmation != new_confirmation
+    response = client.post(
+        "/api/orders", headers=headers, json={"confirmation_id": old_confirmation}
     )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "CONFIRMATION_ALREADY_USED"
+
+
+def test_place_order_fails_if_cart_changed_after_confirmation():
+    u = signup()
+    headers = auth(u)
+    add_dish(headers)
+    confirmation_id = preview(headers)
+    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0003"})
+    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "CART_CHANGED"
 
 
 def test_budget_approval_required():
     u = signup(budget=100)
     headers = auth(u)
-    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001"})
+    add_dish(headers)
     assert client.post("/api/orders/preview", headers=headers, json={}).status_code == 409
     approved = client.post("/api/orders/preview", headers=headers, json={"approve_budget": True})
     assert approved.status_code == 200

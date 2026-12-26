@@ -1,10 +1,12 @@
+import hashlib
+import json
 import math
-from datetime import time
+from datetime import time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
@@ -25,6 +27,7 @@ STAGES = (
     ("OUT_FOR_DELIVERY", 900),
     ("DELIVERED", 1800),
 )
+CONFIRMATION_TTL = timedelta(minutes=5)
 
 
 def haversine_km(lat1, lng1, lat2, lng2):
@@ -102,6 +105,25 @@ def check_dish_safety(dish, user):
 def cart_items_checked(cart, user):
     for item in cart.items:
         check_dish_safety(item.dish, user)
+
+
+def cart_fingerprint(cart):
+    snapshot = {
+        "restaurant_id": cart.restaurant_id,
+        "items": sorted(
+            [
+                {
+                    "dish_id": item.dish_id,
+                    "quantity": item.quantity,
+                    "unit_price": item.dish.price,
+                }
+                for item in cart.items
+            ],
+            key=lambda row: row["dish_id"],
+        ),
+    }
+    encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def cart_payload(cart):
@@ -232,10 +254,16 @@ def preview_order(session, user, now, approve_budget=False, approve_high_value=F
         raise HTTPException(
             409, {"code": "BUDGET_APPROVAL_REQUIRED", "budget": user.budget, "total": total}
         )
+    session.execute(
+        update(OrderConfirmation)
+        .where(OrderConfirmation.user_id == user.id, OrderConfirmation.consumed.is_(False))
+        .values(consumed=True)
+    )
     confirmation = OrderConfirmation(
         id=str(uuid4()),
         user_id=user.id,
         cart_total=total,
+        cart_hash=cart_fingerprint(cart),
         requires_budget_approval=need_budget,
         requires_high_value_approval=need_high,
         budget_approved=approve_budget,
@@ -271,7 +299,9 @@ def place_order(session, user, now, confirmation_id):
         raise HTTPException(409, "INVALID_CONFIRMATION")
     if confirmation.consumed:
         raise HTTPException(409, "CONFIRMATION_ALREADY_USED")
-    if confirmation.cart_total != total:
+    if now >= confirmation.created_at + CONFIRMATION_TTL:
+        raise HTTPException(409, "CONFIRMATION_EXPIRED")
+    if confirmation.cart_total != total or confirmation.cart_hash != cart_fingerprint(cart):
         raise HTTPException(409, "CART_CHANGED")
     if total > user.budget and not confirmation.budget_approved:
         raise HTTPException(409, "BUDGET_APPROVAL_REQUIRED")

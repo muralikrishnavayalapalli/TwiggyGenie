@@ -41,7 +41,7 @@ class Dish(Base):
 class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    email: Mapped[str] = mapped_column(String(254),unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
     diet: Mapped[str] = mapped_column(String(20), default="veg")
     allergens: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
@@ -112,6 +112,7 @@ class OrderConfirmation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     cart_total: Mapped[int] = mapped_column(Integer)
+    cart_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     requires_budget_approval: Mapped[bool] = mapped_column(Boolean, default=False)
     requires_high_value_approval: Mapped[bool] = mapped_column(Boolean, default=False)
     budget_approved: Mapped[bool] = mapped_column(Boolean, default=False)
