@@ -5,8 +5,8 @@ from contextvars import ContextVar
 from typing import Literal
 
 from fastapi import HTTPException
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer as FastMCP
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
 from app.clock import current_time
@@ -14,16 +14,16 @@ from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
 from app.services.commerce import (
     add_cart_item,
-    cancel_order as cancel_order_service,
     cart_payload,
     get_cart,
-    get_menu as get_menu_service,
     order_payload,
     owned_order,
-    place_order as place_order_service,
-    preview_order as preview_order_service,
-    search_restaurants as search_restaurants_service,
 )
+from app.services.commerce import cancel_order as cancel_order_service
+from app.services.commerce import get_menu as get_menu_service
+from app.services.commerce import place_order as place_order_service
+from app.services.commerce import preview_order as preview_order_service
+from app.services.commerce import search_restaurants as search_restaurants_service
 
 bearer_token: ContextVar[str | None] = ContextVar("mcp_bearer_token", default=None)
 mcp = FastMCP("Twiggy Genie")
@@ -148,7 +148,8 @@ def search_restaurants(
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
 ) -> list[RestaurantResult]:
-    """Search restaurants and matching dish names with dietary, price, rating, ETA, and spice filters."""
+    """Search restaurants and matching dish names
+    with dietary, price, rating, ETA, and spice filters."""
     return _run_service(
         lambda session, user, now: search_restaurants_service(
             session,

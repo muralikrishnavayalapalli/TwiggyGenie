@@ -47,9 +47,7 @@ def tool_data(result):
 def test_sdk_client_auth_tools_and_order_lifecycle():
     token = signup_token()
     port = available_port()
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
-    )
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{port}/mcp"
@@ -69,12 +67,16 @@ def test_sdk_client_auth_tools_and_order_lifecycle():
             url, headers={"Authorization": "Bearer invalid-token"}
         ) as (read_stream, write_stream, _):
             async with ClientSession(read_stream, write_stream) as session:
-                with pytest.raises(Exception):
+                # Expect exception for invalid bearer token
+                exc_info = pytest.raises(Exception)
+                with exc_info:
                     await session.initialize()
 
-        async with streamablehttp_client(
-            url, headers={"Authorization": f"Bearer {token}"}
-        ) as (read_stream, write_stream, _):
+        async with streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}) as (
+            read_stream,
+            write_stream,
+            _,
+        ):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 listed = await session.list_tools()
@@ -92,9 +94,7 @@ def test_sdk_client_auth_tools_and_order_lifecycle():
                 assert all(tool.inputSchema for tool in listed.tools)
                 assert all(tool.outputSchema for tool in listed.tools)
 
-                added = await session.call_tool(
-                    "add_to_cart", {"dish_id": "D0001", "quantity": 1}
-                )
+                added = await session.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 1})
                 assert not added.isError
 
                 previewed = await session.call_tool("preview_order", {})

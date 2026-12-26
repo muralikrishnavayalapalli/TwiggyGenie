@@ -9,10 +9,9 @@ from app.clock import current_time
 from app.db.models import Order, User
 from app.schemas import PlaceOrderRequest, PreviewOrderRequest
 from app.security import current_user
+from app.services.commerce import cancel_order as cancel_order_service
 from app.services.commerce import (
-    cancel_order as cancel_order_service,
     order_payload,
-    order_status,
     owned_order,
     place_order,
     preview_order,

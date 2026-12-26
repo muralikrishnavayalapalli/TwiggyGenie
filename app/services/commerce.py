@@ -178,9 +178,7 @@ def search_restaurants(
         statement = statement.where(
             or_(
                 Restaurant.name.ilike(f"%{query}%"),
-                Restaurant.id.in_(
-                    select(Dish.restaurant_id).where(Dish.name.ilike(f"%{query}%"))
-                ),
+                Restaurant.id.in_(select(Dish.restaurant_id).where(Dish.name.ilike(f"%{query}%"))),
             )
         )
     selected_diet = diet or user.diet
@@ -385,6 +383,7 @@ def get_menu(session, user, restaurant_id):
             for dish in restaurant.dishes
         ],
     }
+
 
 def cancel_order(session, user, order_id, now):
     order = owned_order(session, user, order_id)

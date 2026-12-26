@@ -1,5 +1,5 @@
-from contextlib import asynccontextmanager
 import hashlib
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -53,7 +53,9 @@ async def authenticate_mcp(request: Request, call_next):
             or token_row.expires_at <= current_time()
             or session.get(User, token_row.user_id) is None
         ):
-            return JSONResponse(status_code=401, content={"detail": "Invalid or expired bearer token"})
+            return JSONResponse(
+                status_code=401, content={"detail": "Invalid or expired bearer token"}
+            )
 
     marker = bearer_token.set(token)
     try:

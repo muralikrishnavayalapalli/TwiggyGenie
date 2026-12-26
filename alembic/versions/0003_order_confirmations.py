@@ -13,6 +13,7 @@ def upgrade():
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("user_id", sa.String(36), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("cart_total", sa.Integer(), nullable=False),
+        sa.Column("cart_hash", sa.String(64), nullable=False),
         sa.Column("requires_budget_approval", sa.Boolean(), nullable=False),
         sa.Column("requires_high_value_approval", sa.Boolean(), nullable=False),
         sa.Column("budget_approved", sa.Boolean(), nullable=False),
