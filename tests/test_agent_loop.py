@@ -21,7 +21,7 @@ class FakeMCP:
         self.calls = []
 
     async def list_tools(self):
-        return [SimpleNamespace(name="view_cart", description="View cart", inputSchema={})]
+        names = ("view_cart", "preview_order", "place_order")\n        return [SimpleNamespace(name=name, description=name, inputSchema={}) for name in names]
 
     async def call_tool(self, name, arguments):
         self.calls.append((name, arguments))
