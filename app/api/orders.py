@@ -10,12 +10,7 @@ from app.db.models import Order, User
 from app.schemas import PlaceOrderRequest, PreviewOrderRequest
 from app.security import current_user
 from app.services.commerce import cancel_order as cancel_order_service
-from app.services.commerce import (
-    order_payload,
-    owned_order,
-    place_order,
-    preview_order,
-)
+from app.services.commerce import order_payload, owned_order, place_order, preview_order
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
