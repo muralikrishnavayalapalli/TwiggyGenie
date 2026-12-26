@@ -34,3 +34,6 @@ class Settings(BaseSettings):
         if self.render_external_hostname:
             origins.append(f"https://{self.render_external_hostname}")
         return origins
+
+
+settings = Settings()
