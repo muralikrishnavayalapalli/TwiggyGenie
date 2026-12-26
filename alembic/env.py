@@ -2,7 +2,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.config import settings
-from app.db import models
+from app.db import models  # noqa: F401
 from app.db.base import Base
 
 config = context.config
