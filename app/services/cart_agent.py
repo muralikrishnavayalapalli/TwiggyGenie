@@ -2,7 +2,6 @@
 
 from fastapi import HTTPException
 
-from app.db.models import CartItem
 from app.services.commerce import cart_payload, get_cart
 
 
