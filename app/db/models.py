@@ -127,4 +127,4 @@ class AgentConversation(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    messages: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    messages: Mapped[list[dict]] = mapped_column(\n        JSONB, default=list, server_default=text("'[]'::jsonb")\n    )
