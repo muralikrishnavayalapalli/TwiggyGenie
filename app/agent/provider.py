@@ -48,5 +48,5 @@ class OpenAICompatibleClient:
             if status == 429:
                 raise LLMRequestError("LLM provider rate limit reached") from exc
             raise LLMRequestError(f"LLM provider returned HTTP {status}") from exc
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        except (\n            httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError\n        ) as exc:
             raise LLMRequestError("LLM provider response was invalid") from exc
