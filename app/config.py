@@ -8,8 +8,14 @@ class Settings(BaseSettings):
     app_timezone: str = "Asia/Kolkata"
     mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
     mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*"
-
     render_external_hostname: str = ""
+
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout_seconds: float = 30.0
+    agent_max_tool_calls: int = 8
+    agent_max_history_messages: int = 24
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -27,6 +33,3 @@ class Settings(BaseSettings):
         if self.render_external_hostname:
             origins.append(f"https://{self.render_external_hostname}")
         return origins
-
-
-settings = Settings()
