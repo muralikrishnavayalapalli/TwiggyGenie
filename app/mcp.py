@@ -5,8 +5,8 @@ from contextvars import ContextVar
 from typing import Literal
 
 from fastapi import HTTPException
-from mcp.server.mcpserver import MCPServer as FastMCP
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import BaseModel, Field
 
 from app.clock import current_time
