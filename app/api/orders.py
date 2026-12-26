@@ -10,6 +10,7 @@ from app.db.models import Order, User
 from app.schemas import PlaceOrderRequest, PreviewOrderRequest
 from app.security import current_user
 from app.services.commerce import (
+    cancel_order as cancel_order_service,
     order_payload,
     order_status,
     owned_order,
@@ -79,12 +80,6 @@ def cancel_order(
     session: Session = Depends(get_db),
     now: datetime = Depends(current_time),
 ):
-    order = owned_order(session, user, order_id)
-    status = order_status(order, now)
-    if status not in ("PLACED", "ACCEPTED"):
-        from fastapi import HTTPException
-
-        raise HTTPException(409, f"ORDER_NOT_CANCELLABLE:{status}")
-    order.cancelled_at = now
+    result = cancel_order_service(session, user, order_id, now)
     session.commit()
-    return order_payload(order, now)
+    return result
