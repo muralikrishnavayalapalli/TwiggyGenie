@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ def _sse(event, data):
 @router.post("/chat")
 def chat(
     body: ChatRequest,
+    request: Request,
     user: User = Depends(current_user),
     session: Session = Depends(get_db),
 ):
@@ -49,11 +50,10 @@ def chat(
         session.add(conversation)
         session.flush()
 
-    token = session.info.get("bearer_token")
-    if not token:
-        # The auth dependency validates the token; retrieve it from the request header.
-        from fastapi import Request
-        raise HTTPException(500, "Agent token context unavailable")
+    authorization = request.headers.get("Authorization", "")
+    scheme, separator, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not separator or not token.strip():
+        raise HTTPException(401, "Bearer token required")
 
     conversation_id = conversation.id
     history = list(conversation.messages or [])
@@ -64,7 +64,7 @@ def chat(
 
     async def stream():
         yield _sse("cart", {"conversation_id": conversation_id})
-        async for item in run_agent(body.message, history[:-1], token):
+        async for item in run_agent(body.message, history[:-1], token.strip()):
             event = item.get("event", "text")
             data = item.get("data", {})
             if event == "done":
@@ -78,4 +78,8 @@ def chat(
             yield _sse(event, data)
         yield _sse("end", {"conversation_id": conversation_id})
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
