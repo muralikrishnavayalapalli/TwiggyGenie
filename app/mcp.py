@@ -1,249 +1,223 @@
-"""Minimal MCP JSON-RPC endpoint exposing the commerce API as typed tools."""
+"""Official MCP SDK tools for Twiggy Genie commerce services."""
 
 import hashlib
-import json
-from datetime import UTC, datetime
+from contextvars import ContextVar
+from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import HTTPException
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from pydantic import BaseModel, Field
 
-from app.db.models import AuthToken, Order, Restaurant, User
+from app.clock import current_time
+from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
 from app.services.commerce import (
     add_cart_item,
+    cancel_order as cancel_order_service,
     cart_payload,
     get_cart,
+    get_menu as get_menu_service,
     order_payload,
     owned_order,
-    place_order,
-    preview_order,
-    search_restaurants,
+    place_order as place_order_service,
+    preview_order as preview_order_service,
+    search_restaurants as search_restaurants_service,
 )
 
-router = APIRouter()
-
-TOOLS = [
-    {
-        "name": "search_restaurants",
-        "description": (
-            "Search nearby city restaurants with the user's diet/allergen profile applied."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "token": {"type": "string"},
-                "city": {"type": "string"},
-                "cuisine": {"type": "string"},
-                "diet": {"type": "string", "enum": ["veg", "jain", "eggetarian", "nonveg"]},
-                "max_price": {"type": "integer", "minimum": 0},
-                "min_rating": {"type": "number", "minimum": 0, "maximum": 5},
-                "max_eta_minutes": {"type": "integer", "minimum": 1, "maximum": 300},
-                "query": {"type": "string"},
-            },
-            "required": ["token"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_menu",
-        "description": "Fetch restaurant menu and allergen/diet information.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"token": {"type": "string"}, "restaurant_id": {"type": "string"}},
-            "required": ["token", "restaurant_id"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "add_to_cart",
-        "description": "Add a dish after enforcing diet, allergen, city and opening checks.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "token": {"type": "string"},
-                "dish_id": {"type": "string"},
-                "quantity": {"type": "integer", "minimum": 1, "maximum": 99},
-            },
-            "required": ["token", "dish_id"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "view_cart",
-        "description": "Return the authenticated user's cart.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"token": {"type": "string"}},
-            "required": ["token"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "preview_order",
-        "description": (
-            "Validate cart and return a confirmation id; "
-            "approval flags are explicit user approvals."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "token": {"type": "string"},
-                "approve_budget": {"type": "boolean"},
-                "approve_high_value": {"type": "boolean"},
-            },
-            "required": ["token"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "place_order",
-        "description": "Place only against a valid, unused confirmation id.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"token": {"type": "string"}, "confirmation_id": {"type": "string"}},
-            "required": ["token", "confirmation_id"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "list_orders",
-        "description": "List authenticated user's orders.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"token": {"type": "string"}},
-            "required": ["token"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "track_order",
-        "description": "Fetch status of an order owned by the authenticated user.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"token": {"type": "string"}, "order_id": {"type": "string"}},
-            "required": ["token", "order_id"],
-            "additionalProperties": False,
-        },
-    },
-]
+bearer_token: ContextVar[str | None] = ContextVar("mcp_bearer_token", default=None)
+mcp = FastMCP("Twiggy Genie")
 
 
-def _user(session, token):
-    row = session.get(AuthToken, hashlib.sha256(token.encode()).hexdigest())
-    if row is None or row.expires_at <= datetime.now(UTC):
-        raise ValueError("AUTH_INVALID")
-    user = session.get(User, row.user_id)
+class RestaurantResult(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    price_band: int
+    is_open: bool
+    eta_minutes: int
+
+
+class MenuDish(BaseModel):
+    id: str
+    name: str
+    veg_type: Literal["veg", "egg", "nonveg"]
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    price: int
+    prep_minutes: int
+    rating: float
+
+
+class MenuResult(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    is_open: bool
+    menu: list[MenuDish]
+
+
+class CartItemResult(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+
+
+class CartResult(BaseModel):
+    id: str
+    restaurant_id: str | None
+    items: list[CartItemResult]
+    total: int
+
+
+class PreviewResult(BaseModel):
+    confirmation_id: str
+    total: int
+    budget: int
+    budget_approval_required: bool
+    high_value_approval_required: bool
+
+
+class OrderItemResult(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+
+
+class OrderResult(BaseModel):
+    id: str
+    restaurant_id: str
+    total: int
+    delivery_address: str
+    placed_at: str
+    status: str
+    items: list[OrderItemResult]
+
+
+def _authenticated_user(session):
+    token = bearer_token.get()
+    if not token:
+        raise ToolError('{"code":"AUTH_REQUIRED","message":"Bearer token required"}')
+    token_row = session.get(AuthToken, hashlib.sha256(token.encode()).hexdigest())
+    if token_row is None or token_row.expires_at <= current_time():
+        raise ToolError('{"code":"AUTH_INVALID","message":"Invalid or expired bearer token"}')
+    user = session.get(User, token_row.user_id)
     if user is None:
-        raise ValueError("AUTH_INVALID")
+        raise ToolError('{"code":"AUTH_INVALID","message":"Invalid or expired bearer token"}')
     return user
 
 
-def _call(name, args):
-    now = datetime.now(UTC)
-    with SessionLocal() as session:
-        user = _user(session, args.get("token", ""))
-        if name == "search_restaurants":
-            result = search_restaurants(
-                session,
-                user,
-                args.get("city"),
-                args.get("cuisine"),
-                args.get("diet"),
-                args.get("max_price"),
-                args.get("min_rating"),
-                args.get("max_eta_minutes"),
-                args.get("query"),
-                now,
-            )
-        elif name == "get_menu":
-            restaurant = session.get(Restaurant, args["restaurant_id"])
-            if restaurant is None:
-                raise ValueError("RESTAURANT_NOT_FOUND")
-            result = {
-                "id": restaurant.id,
-                "name": restaurant.name,
-                "city": restaurant.city,
-                "menu": [
-                    {
-                        "id": d.id,
-                        "name": d.name,
-                        "veg_type": d.veg_type,
-                        "jain_friendly": d.jain_friendly,
-                        "allergens": d.allergens,
-                        "price": d.price,
-                    }
-                    for d in restaurant.dishes
-                ],
-            }
-        elif name == "add_to_cart":
-            result = add_cart_item(session, user, args["dish_id"], args.get("quantity", 1), now)
+def _run_service(operation):
+    try:
+        with SessionLocal() as session:
+            user = _authenticated_user(session)
+            result = operation(session, user, current_time())
             session.commit()
-        elif name == "view_cart":
-            result = cart_payload(get_cart(session, user, now))
-        elif name == "preview_order":
-            result = preview_order(
-                session,
-                user,
-                now,
-                args.get("approve_budget", False),
-                args.get("approve_high_value", False),
-            )
-            session.commit()
-        elif name == "place_order":
-            result = place_order(session, user, now, args["confirmation_id"])
-            session.commit()
-        elif name == "list_orders":
-            result = [
-                order_payload(o, now) for o in session.query(Order).filter_by(user_id=user.id).all()
-            ]
-        elif name == "track_order":
-            result = order_payload(owned_order(session, user, args["order_id"]), now)
+            return result
+    except ToolError:
+        raise
+    except HTTPException as exc:
+        detail = exc.detail
+        if isinstance(detail, dict):
+            code = str(detail.get("code", "REQUEST_REJECTED"))
+            message = str(detail.get("message", code))
         else:
-            raise ValueError("TOOL_NOT_FOUND")
-        return result
+            code = str(detail).split(":", 1)[0]
+            message = code.replace("_", " ").lower()
+        raise ToolError(f'{{"code":"{code}","message":"{message}"}}') from None
+    except Exception:
+        raise ToolError('{"code":"INTERNAL_ERROR","message":"Request failed"}') from None
 
 
-@router.post("/mcp")
-async def mcp(request: Request):
-    payload = await request.json()
-    method = payload.get("method")
-    rid = payload.get("id")
-    if method == "initialize":
-        return {
-            "jsonrpc": "2.0",
-            "id": rid,
-            "result": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "Twiggy Genie", "version": "1.0.0"},
-            },
-        }
-    if method == "notifications/initialized":
-        return {}
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}}
-    if method == "tools/call":
-        params = payload.get("params", {})
-        name = params.get("name")
-        args = params.get("arguments", {})
-        try:
-            result = _call(name, args)
-            return {
-                "jsonrpc": "2.0",
-                "id": rid,
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(result)}],
-                    "isError": False,
-                },
-            }
-        except Exception as exc:
-            code = str(exc.detail if hasattr(exc, "detail") else exc)
-            return {
-                "jsonrpc": "2.0",
-                "id": rid,
-                "result": {
-                    "content": [{"type": "text", "text": code}],
-                    "isError": True,
-                    "errorCode": code,
-                },
-            }
-    return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "METHOD_NOT_FOUND"}}
+@mcp.tool()
+def search_restaurants(
+    city: str | None = None,
+    cuisine: str | None = None,
+    diet: Literal["veg", "jain", "eggetarian", "nonveg"] | None = None,
+    max_price: int | None = Field(default=None, ge=0),
+    min_rating: float | None = Field(default=None, ge=0, le=5),
+    max_eta_minutes: int | None = Field(default=None, ge=1, le=300),
+    query: str | None = None,
+    min_spice_level: int | None = Field(default=None, ge=0, le=5),
+) -> list[RestaurantResult]:
+    """Search restaurants and matching dish names with dietary, price, rating, ETA, and spice filters."""
+    return _run_service(
+        lambda session, user, now: search_restaurants_service(
+            session,
+            user,
+            city,
+            cuisine,
+            diet,
+            max_price,
+            min_rating,
+            max_eta_minutes,
+            query,
+            min_spice_level,
+            now,
+        )
+    )
+
+
+@mcp.tool()
+def get_menu(restaurant_id: str) -> MenuResult:
+    """Get a restaurant menu including spice level and preparation time."""
+    return _run_service(lambda session, user, now: get_menu_service(session, user, restaurant_id))
+
+
+@mcp.tool()
+def add_to_cart(dish_id: str, quantity: int = Field(default=1, ge=1, le=99)) -> CartResult:
+    """Add a dish after safety, city, and restaurant availability checks."""
+    return _run_service(
+        lambda session, user, now: add_cart_item(session, user, dish_id, quantity, now)
+    )
+
+
+@mcp.tool()
+def view_cart() -> CartResult:
+    """View the authenticated user's cart."""
+    return _run_service(lambda session, user, now: cart_payload(get_cart(session, user, now)))
+
+
+@mcp.tool()
+def preview_order(
+    approve_budget: bool = False,
+    approve_high_value: bool = False,
+) -> PreviewResult:
+    """Validate the cart and create a confirmation with explicit approval flags."""
+    return _run_service(
+        lambda session, user, now: preview_order_service(
+            session, user, now, approve_budget, approve_high_value
+        )
+    )
+
+
+@mcp.tool()
+def place_order(confirmation_id: str) -> OrderResult:
+    """Place an order using a valid, unexpired, unused confirmation."""
+    return _run_service(
+        lambda session, user, now: place_order_service(session, user, now, confirmation_id)
+    )
+
+
+@mcp.tool()
+def track_order(order_id: str) -> OrderResult:
+    """Track an order owned by the authenticated user."""
+    return _run_service(
+        lambda session, user, now: order_payload(owned_order(session, user, order_id), now)
+    )
+
+
+@mcp.tool()
+def cancel_order(order_id: str) -> OrderResult:
+    """Cancel an owned order while it remains cancellable."""
+    return _run_service(
+        lambda session, user, now: cancel_order_service(session, user, order_id, now)
+    )
