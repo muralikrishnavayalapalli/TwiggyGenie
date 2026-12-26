@@ -167,7 +167,8 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                             "code": "REQUEST_BUDGET_EXCEEDED",
                             "requested_limit": budget_limit,
                             "total": preview["total"],
-                            "message": "The preview exceeds the user's stated budget. Do not place it.",
+                            "message": "The preview exceeds the user's stated budget. "
+                            "Do not place it.",
                         }
                         blocked = True
                     else:
@@ -182,7 +183,8 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                             "code": "REQUEST_BUDGET_EXCEEDED",
                             "requested_limit": budget_limit,
                             "total": result["total"],
-                            "message": "The cart exceeds the stated budget. Offer lower-cost choices.",
+                            "message": "The cart exceeds the stated budget. "
+                            "Offer lower-cost choices.",
                         }
                 else:
                     result = await mcp_client.call_tool(name, arguments)
