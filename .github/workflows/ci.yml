@@ -29,6 +29,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: alembic upgrade head
+      - run: alembic check
       - run: python -m app.db.seed
       - run: python -m app.db.seed
       - run: pytest

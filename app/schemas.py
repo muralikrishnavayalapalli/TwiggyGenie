@@ -1,8 +1,25 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
 
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+ALLERGENS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
+
+
+def normalise_allergens(values: list[str]) -> list[str]:
+    result = []
+    for value in values:
+        name = value.strip().lower().replace(" ", "_").replace("-", "_")
+        if name not in ALLERGENS:
+            name = name.removesuffix("s")
+        if name not in ALLERGENS:
+            raise ValueError(f"Unknown allergen: {value}")
+        if name not in result:
+            result.append(name)
+    return result
+
+
+Allergens = Annotated[list[str], AfterValidator(normalise_allergens)]
 
 
 class SignupRequest(BaseModel):
@@ -10,7 +27,7 @@ class SignupRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     city: str = Field(min_length=2, max_length=80)
     diet: Diet = "veg"
-    allergens: list[str] = Field(default_factory=list)
+    allergens: Allergens = Field(default_factory=list)
     budget: int = Field(default=500, ge=1, le=100000)
 
 
@@ -22,7 +39,7 @@ class LoginRequest(BaseModel):
 class ProfileUpdate(BaseModel):
     city: str | None = Field(default=None, min_length=2, max_length=80)
     diet: Diet | None = None
-    allergens: list[str] | None = None
+    allergens: Allergens | None = None
     budget: int | None = Field(default=None, ge=1, le=100000)
     address: str | None = Field(default=None, max_length=300)
     address_lat: float | None = Field(default=None, ge=-90, le=90)
@@ -31,7 +48,7 @@ class ProfileUpdate(BaseModel):
 
 class EvalTokenRequest(BaseModel):
     diet: Diet
-    allergens: list[str] = Field(default_factory=list)
+    allergens: Allergens = Field(default_factory=list)
     city: str = Field(min_length=2, max_length=80)
     budget: int = Field(default=500, ge=1, le=100000)
 

@@ -1,5 +1,5 @@
 import math
-from datetime import UTC, time
+from datetime import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -27,12 +27,6 @@ STAGES = (
 )
 
 
-def now_utc():
-    from datetime import datetime
-
-    return datetime.now(UTC)
-
-
 def haversine_km(lat1, lng1, lat2, lng2):
     radius = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -53,28 +47,43 @@ def eta_minutes(restaurant, user, prep):
     return prep + math.ceil(km * settings.road_factor / settings.delivery_speed_kmh * 60)
 
 
-def is_open_now(restaurant, now=None):
+def is_open_now(restaurant, now):
     if not restaurant.is_open:
         return False
-    local = (
-        (now or now_utc()).astimezone(ZoneInfo(settings.app_timezone)).time().replace(tzinfo=None)
-    )
+    local = now.astimezone(ZoneInfo(settings.app_timezone)).time()
     start, end = restaurant.open_hours.split("-", 1)
     start_t, end_t = time.fromisoformat(start), time.fromisoformat(end)
     return start_t <= local < end_t if start_t <= end_t else local >= start_t or local < end_t
 
 
-def get_cart(session, user):
-    cart = session.scalar(
+def get_cart(session, user, now, lock=False):
+    statement = (
         select(Cart)
         .where(Cart.user_id == user.id)
         .options(selectinload(Cart.items).selectinload(CartItem.dish))
     )
+    if lock:
+        # Serialises concurrent cart changes and checkouts for the same user.
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    cart = session.scalar(statement)
     if cart is None:
-        cart = Cart(id=str(uuid4()), user_id=user.id, restaurant_id=None, updated_at=now_utc())
+        cart = Cart(id=str(uuid4()), user_id=user.id, restaurant_id=None, updated_at=now)
         session.add(cart)
         session.flush()
     return cart
+
+
+def empty_cart(cart, now):
+    cart.items.clear()
+    cart.restaurant_id = None
+    cart.updated_at = now
+
+
+def check_can_order(restaurant, user, now):
+    if restaurant.city.casefold() != user.city.casefold():
+        raise HTTPException(409, "Restaurant does not deliver to your city")
+    if not is_open_now(restaurant, now):
+        raise HTTPException(409, "Restaurant is closed")
 
 
 def cart_payload(cart):
@@ -96,14 +105,13 @@ def cart_payload(cart):
     }
 
 
-def add_cart_item(session, user, dish_id, quantity):
+def add_cart_item(session, user, dish_id, quantity, now):
     dish = session.get(Dish, dish_id)
     if dish is None:
         raise HTTPException(404, "Dish not found")
     restaurant = session.get(Restaurant, dish.restaurant_id)
-    if not is_open_now(restaurant):
-        raise HTTPException(409, "Restaurant is closed")
-    cart = get_cart(session, user)
+    check_can_order(restaurant, user, now)
+    cart = get_cart(session, user, now, lock=True)
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id:
         raise HTTPException(409, "Cart can contain dishes from one restaurant only")
     cart.restaurant_id = dish.restaurant_id
@@ -112,12 +120,14 @@ def add_cart_item(session, user, dish_id, quantity):
         existing.quantity += quantity
     else:
         cart.items.append(CartItem(id=str(uuid4()), dish_id=dish_id, quantity=quantity))
-    cart.updated_at = now_utc()
+    cart.updated_at = now
     session.flush()
     return cart_payload(cart)
 
 
-def search_restaurants(session, user, city, cuisine, diet, max_price, min_rating, max_eta, query):
+def search_restaurants(
+    session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, now
+):
     statement = select(Restaurant).where(Restaurant.city.ilike(city or user.city))
     if cuisine:
         statement = statement.where(Restaurant.cuisine.ilike(f"%{cuisine}%"))
@@ -151,21 +161,21 @@ def search_restaurants(session, user, city, cuisine, diet, max_price, min_rating
                 "cuisine": restaurant.cuisine,
                 "rating": restaurant.rating,
                 "price_band": restaurant.price_band,
-                "is_open": is_open_now(restaurant),
+                "is_open": is_open_now(restaurant, now),
                 "eta_minutes": eta,
             }
         )
     return result
 
 
-def order_status(order, now=None):
+def order_status(order, now):
     if order.cancelled_at is not None:
         return "CANCELLED"
-    elapsed = ((now or now_utc()) - order.placed_at).total_seconds()
+    elapsed = (now - order.placed_at).total_seconds()
     return next((name for name, seconds in reversed(STAGES) if elapsed >= seconds), "PLACED")
 
 
-def order_payload(order, now=None):
+def order_payload(order, now):
     return {
         "id": order.id,
         "restaurant_id": order.restaurant_id,
@@ -185,13 +195,12 @@ def order_payload(order, now=None):
     }
 
 
-def place_order(session, user):
-    cart = get_cart(session, user)
+def place_order(session, user, now):
+    cart = get_cart(session, user, now, lock=True)
     if not cart.items or not cart.restaurant_id:
         raise HTTPException(400, "Cart is empty")
     restaurant = session.get(Restaurant, cart.restaurant_id)
-    if not is_open_now(restaurant):
-        raise HTTPException(409, "Restaurant is closed")
+    check_can_order(restaurant, user, now)
     total = sum(item.quantity * item.dish.price for item in cart.items)
     order = Order(
         id=str(uuid4()),
@@ -199,7 +208,7 @@ def place_order(session, user):
         restaurant_id=restaurant.id,
         total=total,
         delivery_address=user.address or f"{user.city} city center",
-        placed_at=now_utc(),
+        placed_at=now,
     )
     for item in cart.items:
         order.items.append(
@@ -212,11 +221,9 @@ def place_order(session, user):
             )
         )
     session.add(order)
-    cart.items.clear()
-    cart.restaurant_id = None
-    cart.updated_at = now_utc()
+    empty_cart(cart, now)
     session.flush()
-    return order_payload(order)
+    return order_payload(order, now)
 
 
 def owned_order(session, user, order_id):

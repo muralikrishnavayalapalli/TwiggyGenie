@@ -1,8 +1,11 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.health import get_db
+from app.clock import current_time
 from app.db.models import Restaurant, User
 from app.schemas import SearchFilters
 from app.security import current_user
@@ -16,6 +19,7 @@ def search(
     filters: SearchFilters = Depends(),
     user: User = Depends(current_user),
     session: Session = Depends(get_db),
+    now: datetime = Depends(current_time),
 ):
     return search_restaurants(
         session,
@@ -27,6 +31,7 @@ def search(
         filters.min_rating,
         filters.max_eta_minutes,
         filters.query,
+        now,
     )
 
 

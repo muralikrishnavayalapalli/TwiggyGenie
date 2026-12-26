@@ -12,7 +12,7 @@ def upgrade():
     op.create_table(
         "users",
         sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("email", sa.String(254), nullable=False, unique=True),
+        sa.Column("email", sa.String(254), nullable=False),
         sa.Column("password_hash", sa.String(256), nullable=False),
         sa.Column("diet", sa.String(20), nullable=False),
         sa.Column("allergens", postgresql.ARRAY(sa.String()), nullable=False),
@@ -23,7 +23,7 @@ def upgrade():
         sa.Column("address_lng", sa.Float(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_users_email", "users", ["email"])
+    op.create_index("ix_users_email", "users", ["email"], unique=True)
     op.create_table(
         "auth_tokens",
         sa.Column("token_hash", sa.String(64), primary_key=True),
@@ -35,11 +35,11 @@ def upgrade():
     op.create_table(
         "carts",
         sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("user_id", sa.String(36), sa.ForeignKey("users.id"), nullable=False, unique=True),
+        sa.Column("user_id", sa.String(36), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("restaurant_id", sa.String(8), sa.ForeignKey("restaurants.id"), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_carts_user_id", "carts", ["user_id"])
+    op.create_index("ix_carts_user_id", "carts", ["user_id"], unique=True)
     op.create_table(
         "cart_items",
         sa.Column("id", sa.String(36), primary_key=True),

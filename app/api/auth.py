@@ -5,9 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.health import get_db
+from app.clock import current_time
 from app.db.models import User
 from app.schemas import LoginRequest, ProfileUpdate, SignupRequest
 from app.security import current_user, hash_password, issue_token, new_user_id, verify_password
+from app.services.commerce import empty_cart, get_cart
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -65,8 +67,13 @@ def get_profile(user: User = Depends(current_user)):
 
 @router.patch("/profile")
 def update_profile(
-    body: ProfileUpdate, user: User = Depends(current_user), session: Session = Depends(get_db)
+    body: ProfileUpdate,
+    user: User = Depends(current_user),
+    session: Session = Depends(get_db),
+    now: datetime = Depends(current_time),
 ):
+    if body.city and body.city.casefold() != user.city.casefold():
+        empty_cart(get_cart(session, user, now, lock=True), now)
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(user, key, value)
     session.commit()
