@@ -1,6 +1,5 @@
 """OpenAI-compatible chat completions client used by the Genie agent."""
 
-import asyncio
 import json
 
 import httpx
@@ -48,5 +47,7 @@ class OpenAICompatibleClient:
             if status == 429:
                 raise LLMRequestError("LLM provider rate limit reached") from exc
             raise LLMRequestError(f"LLM provider returned HTTP {status}") from exc
-        except (\n            httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError\n        ) as exc:
+        except (
+            httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError
+        ) as exc:
             raise LLMRequestError("LLM provider response was invalid") from exc
