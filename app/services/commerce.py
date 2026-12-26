@@ -6,7 +6,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
@@ -167,7 +167,7 @@ def add_cart_item(session, user, dish_id, quantity, now):
 
 
 def search_restaurants(
-    session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, now
+    session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, min_spice_level, now
 ):
     statement = select(Restaurant).where(Restaurant.city.ilike(city or user.city))
     if cuisine:
@@ -175,7 +175,14 @@ def search_restaurants(
     if min_rating is not None:
         statement = statement.where(Restaurant.rating >= min_rating)
     if query:
-        statement = statement.where(Restaurant.name.ilike(f"%{query}%"))
+        statement = statement.where(
+            or_(
+                Restaurant.name.ilike(f"%{query}%"),
+                Restaurant.id.in_(
+                    select(Dish.restaurant_id).where(Dish.name.ilike(f"%{query}%"))
+                ),
+            )
+        )
     selected_diet = diet or user.diet
     result = []
     for restaurant in session.scalars(statement).all():
@@ -191,6 +198,8 @@ def search_restaurants(
             dishes = [d for d in dishes if d.veg_type in ("veg", "egg", "nonveg")]
         if max_price is not None:
             dishes = [d for d in dishes if d.price <= max_price]
+        if min_spice_level is not None:
+            dishes = [d for d in dishes if d.spice_level >= min_spice_level]
         if not dishes:
             continue
         eta = eta_minutes(restaurant, user, max(d.prep_minutes for d in dishes))
@@ -344,3 +353,44 @@ def owned_order(session, user, order_id):
 
 
 # Shared menu and cancel service logic will be added in a follow-up patch.
+
+
+def get_menu(session, user, restaurant_id):
+    restaurant = session.scalar(
+        select(Restaurant)
+        .where(Restaurant.id == restaurant_id)
+        .options(selectinload(Restaurant.dishes))
+    )
+    if restaurant is None:
+        raise HTTPException(404, "RESTAURANT_NOT_FOUND")
+    return {
+        "id": restaurant.id,
+        "name": restaurant.name,
+        "city": restaurant.city,
+        "cuisine": restaurant.cuisine,
+        "rating": restaurant.rating,
+        "is_open": restaurant.is_open,
+        "menu": [
+            {
+                "id": dish.id,
+                "name": dish.name,
+                "veg_type": dish.veg_type,
+                "jain_friendly": dish.jain_friendly,
+                "spice_level": dish.spice_level,
+                "allergens": dish.allergens,
+                "price": dish.price,
+                "prep_minutes": dish.prep_minutes,
+                "rating": dish.rating,
+            }
+            for dish in restaurant.dishes
+        ],
+    }
+
+def cancel_order(session, user, order_id, now):
+    order = owned_order(session, user, order_id)
+    status = order_status(order, now)
+    if status not in ("PLACED", "ACCEPTED"):
+        raise HTTPException(409, {"code": "ORDER_NOT_CANCELLABLE", "message": status})
+    order.cancelled_at = now
+    session.flush()
+    return order_payload(order, now)
