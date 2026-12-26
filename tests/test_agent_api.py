@@ -28,7 +28,7 @@ def signup():
 
 def test_chat_sse_persists_history_and_rejects_other_users_conversation(monkeypatch):
     async def fake_run_agent(message, history, token):
-        saved = [*history, {"role": "user", "content": message}, {"role": "assistant", "content": "Hello from Genie"}]
+        saved = [\n            *history,\n            {"role": "user", "content": message},\n            {"role": "assistant", "content": "Hello from Genie"},\n        ]
         yield {"event": "text", "data": {"text": "Hello from Genie"}}
         yield {"event": "done", "data": {"conversation": saved}}
 
