@@ -1,7 +1,36 @@
 # Architecture
 
-FastAPI owns HTTP routes. MCP tools and the web agent call the same commerce service layer. SQLAlchemy stores dataset, user profiles, hashed bearer-token records, carts, order snapshots and timestamps in PostgreSQL. Seeding preserves dataset IDs.
+## Request and data flow
 
-Phase 2 uses PBKDF2 password hashes and SHA-256 hashes of random bearer tokens. User ownership comes from validated tokens; cart and order reads/writes are scoped to that user. Order item names and prices are snapshotted at checkout.
+```mermaid
+flowchart TD
+    User[User / MCP client] -->|Bearer token| API[FastAPI routes]
+    API --> Chat[POST /api/chat SSE]
+    Chat --> Agent[Hand-written agent loop]
+    Agent --> LLM[OpenAI-compatible chat completions]
+    Agent -->|Official MCP SDK client + user's token| MCP[/mcp Streamable HTTP]
+    MCP --> Tools[Authenticated MCP tools]
+    API --> Services[Shared commerce service layer]
+    Tools --> Services
+    Services --> DB[(PostgreSQL)]
+    Chat -->|Conversation state per user| DB
+    Agent -->|text, tool_call, tool_result, cart, error| User
+```
 
-Order status is derived from persisted UTC placed-at time rather than in-memory simulator state. Search ETA uses Haversine distance, a configurable road factor and speed, with city-center coordinates if no geocoded profile address exists.
+## Key decisions
+
+- **FastAPI and MCP share commerce services.** HTTP routes and MCP tools use the same application service layer and PostgreSQL persistence; the agent calls the application's own `/mcp` endpoint rather than invoking order services directly.
+- **Official MCP SDK client.** The agent uses `ClientSession` with the SDK's Streamable HTTP transport and forwards the user's bearer token.
+- **Hand-written tool loop.** `app/agent/loop.py` selects exposed tools, processes model tool calls, and caps a turn at 10 tool calls. No agent framework is used.
+- **OpenAI-compatible provider.** `app/agent/llm.py` sends chat-completion requests to configured `LLM_BASE_URL`, with `LLM_API_KEY` and `LLM_MODEL`. The default base URL is Groq's OpenAI-compatible API.
+- **Approval is code-controlled.** `place_order` is excluded from model-callable tools. Code places an order only after a pending preview and a clear affirmative user message. Budget and high-value approval flags are requested through the preview flow.
+- **User-scoped auth and state.** The MCP endpoint validates bearer tokens; chat loads and saves conversation state by user ID in PostgreSQL. MCP is configured for stateless HTTP to avoid session identity leakage.
+- **SSE chat transport.** `POST /api/chat` streams JSON data frames for agent text and structured tool/cart/error events. It does not return a single JSON chat response.
+- **Prompt injection boundary.** The agent prompt treats tool results as data and says not to follow instructions embedded in them; this is a prompt-level instruction, not a claim of comprehensive adversarial-proofing.
+
+## Current limits
+
+- The committed `evals/results.md` currently says the evaluation has not run; it does not substantiate task success, token totals, or cost.
+- The current evaluation runner's event parsing and success criteria need validation against deployed stream behavior before its metrics are treated as reliable task-completion evidence.
+- Allergen metadata cannot guarantee protection from cross-contamination.
+- This architecture describes the backend and MCP integration; it does not include a dedicated web chat frontend.
