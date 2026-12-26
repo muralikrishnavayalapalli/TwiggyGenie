@@ -1,24 +1,37 @@
 import math
-from datetime import time, timezone
+from datetime import UTC, time
 from uuid import uuid4
+from zoneinfo import ZoneInfo
+
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
-from zoneinfo import ZoneInfo
+from sqlalchemy.orm import selectinload
+
 from app.config import settings
-from app.db.models import Cart, CartItem, Dish, Order, OrderItem, Restaurant, User
+from app.db.models import Cart, CartItem, Dish, Order, OrderItem, Restaurant
 
 CITY_CENTERS = {
-    "Bengaluru": (12.9716, 77.5946), "Mumbai": (19.0760, 72.8777),
-    "Delhi": (28.6139, 77.2090), "Hyderabad": (17.3850, 78.4867),
-    "Pune": (18.5204, 73.8567), "Chennai": (13.0827, 80.2707),
+    "Bengaluru": (12.9716, 77.5946),
+    "Mumbai": (19.0760, 72.8777),
+    "Delhi": (28.6139, 77.2090),
+    "Hyderabad": (17.3850, 78.4867),
+    "Pune": (18.5204, 73.8567),
+    "Chennai": (13.0827, 80.2707),
 }
-STAGES = (("PLACED", 0), ("ACCEPTED", 60), ("PREPARING", 180),
-          ("OUT_FOR_DELIVERY", 900), ("DELIVERED", 1800))
+STAGES = (
+    ("PLACED", 0),
+    ("ACCEPTED", 60),
+    ("PREPARING", 180),
+    ("OUT_FOR_DELIVERY", 900),
+    ("DELIVERED", 1800),
+)
+
 
 def now_utc():
     from datetime import datetime
-    return datetime.now(timezone.utc)
+
+    return datetime.now(UTC)
+
 
 def haversine_km(lat1, lng1, lat2, lng2):
     radius = 6371.0
@@ -27,39 +40,61 @@ def haversine_km(lat1, lng1, lat2, lng2):
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return radius * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
+
 def delivery_point(user):
     if user.address_lat is not None and user.address_lng is not None:
         return user.address_lat, user.address_lng
     return CITY_CENTERS.get(user.city, CITY_CENTERS["Hyderabad"])
+
 
 def eta_minutes(restaurant, user, prep):
     lat, lng = delivery_point(user)
     km = haversine_km(restaurant.lat, restaurant.lng, lat, lng)
     return prep + math.ceil(km * settings.road_factor / settings.delivery_speed_kmh * 60)
 
+
 def is_open_now(restaurant, now=None):
     if not restaurant.is_open:
         return False
-    local = (now or now_utc()).astimezone(ZoneInfo(settings.app_timezone)).time().replace(tzinfo=None)
+    local = (
+        (now or now_utc()).astimezone(ZoneInfo(settings.app_timezone)).time().replace(tzinfo=None)
+    )
     start, end = restaurant.open_hours.split("-", 1)
     start_t, end_t = time.fromisoformat(start), time.fromisoformat(end)
     return start_t <= local < end_t if start_t <= end_t else local >= start_t or local < end_t
 
+
 def get_cart(session, user):
-    cart = session.scalar(select(Cart).where(Cart.user_id == user.id).options(
-        selectinload(Cart.items).selectinload(CartItem.dish)))
+    cart = session.scalar(
+        select(Cart)
+        .where(Cart.user_id == user.id)
+        .options(selectinload(Cart.items).selectinload(CartItem.dish))
+    )
     if cart is None:
         cart = Cart(id=str(uuid4()), user_id=user.id, restaurant_id=None, updated_at=now_utc())
         session.add(cart)
         session.flush()
     return cart
 
+
 def cart_payload(cart):
-    items = [{"dish_id": item.dish_id, "name": item.dish.name, "quantity": item.quantity,
-              "unit_price": item.dish.price, "line_total": item.quantity * item.dish.price}
-             for item in cart.items]
-    return {"id": cart.id, "restaurant_id": cart.restaurant_id, "items": items,
-            "total": sum(item["line_total"] for item in items)}
+    items = [
+        {
+            "dish_id": item.dish_id,
+            "name": item.dish.name,
+            "quantity": item.quantity,
+            "unit_price": item.dish.price,
+            "line_total": item.quantity * item.dish.price,
+        }
+        for item in cart.items
+    ]
+    return {
+        "id": cart.id,
+        "restaurant_id": cart.restaurant_id,
+        "items": items,
+        "total": sum(item["line_total"] for item in items),
+    }
+
 
 def add_cart_item(session, user, dish_id, quantity):
     dish = session.get(Dish, dish_id)
@@ -80,6 +115,7 @@ def add_cart_item(session, user, dish_id, quantity):
     cart.updated_at = now_utc()
     session.flush()
     return cart_payload(cart)
+
 
 def search_restaurants(session, user, city, cuisine, diet, max_price, min_rating, max_eta, query):
     statement = select(Restaurant).where(Restaurant.city.ilike(city or user.city))
@@ -107,11 +143,20 @@ def search_restaurants(session, user, city, cuisine, diet, max_price, min_rating
         eta = eta_minutes(restaurant, user, max(d.prep_minutes for d in dishes))
         if max_eta is not None and eta > max_eta:
             continue
-        result.append({"id": restaurant.id, "name": restaurant.name, "city": restaurant.city,
-                       "cuisine": restaurant.cuisine, "rating": restaurant.rating,
-                       "price_band": restaurant.price_band, "is_open": is_open_now(restaurant),
-                       "eta_minutes": eta})
+        result.append(
+            {
+                "id": restaurant.id,
+                "name": restaurant.name,
+                "city": restaurant.city,
+                "cuisine": restaurant.cuisine,
+                "rating": restaurant.rating,
+                "price_band": restaurant.price_band,
+                "is_open": is_open_now(restaurant),
+                "eta_minutes": eta,
+            }
+        )
     return result
+
 
 def order_status(order, now=None):
     if order.cancelled_at is not None:
@@ -119,13 +164,26 @@ def order_status(order, now=None):
     elapsed = ((now or now_utc()) - order.placed_at).total_seconds()
     return next((name for name, seconds in reversed(STAGES) if elapsed >= seconds), "PLACED")
 
+
 def order_payload(order, now=None):
-    return {"id": order.id, "restaurant_id": order.restaurant_id, "total": order.total,
-            "delivery_address": order.delivery_address, "placed_at": order.placed_at.isoformat(),
-            "status": order_status(order, now),
-            "items": [{"dish_id": item.dish_id, "name": item.dish_name,
-                       "quantity": item.quantity, "unit_price": item.unit_price}
-                      for item in order.items]}
+    return {
+        "id": order.id,
+        "restaurant_id": order.restaurant_id,
+        "total": order.total,
+        "delivery_address": order.delivery_address,
+        "placed_at": order.placed_at.isoformat(),
+        "status": order_status(order, now),
+        "items": [
+            {
+                "dish_id": item.dish_id,
+                "name": item.dish_name,
+                "quantity": item.quantity,
+                "unit_price": item.unit_price,
+            }
+            for item in order.items
+        ],
+    }
+
 
 def place_order(session, user):
     cart = get_cart(session, user)
@@ -135,11 +193,24 @@ def place_order(session, user):
     if not is_open_now(restaurant):
         raise HTTPException(409, "Restaurant is closed")
     total = sum(item.quantity * item.dish.price for item in cart.items)
-    order = Order(id=str(uuid4()), user_id=user.id, restaurant_id=restaurant.id, total=total,
-                  delivery_address=user.address or f"{user.city} city center", placed_at=now_utc())
+    order = Order(
+        id=str(uuid4()),
+        user_id=user.id,
+        restaurant_id=restaurant.id,
+        total=total,
+        delivery_address=user.address or f"{user.city} city center",
+        placed_at=now_utc(),
+    )
     for item in cart.items:
-        order.items.append(OrderItem(id=str(uuid4()), dish_id=item.dish_id, dish_name=item.dish.name,
-                                     quantity=item.quantity, unit_price=item.dish.price))
+        order.items.append(
+            OrderItem(
+                id=str(uuid4()),
+                dish_id=item.dish_id,
+                dish_name=item.dish.name,
+                quantity=item.quantity,
+                unit_price=item.dish.price,
+            )
+        )
     session.add(order)
     cart.items.clear()
     cart.restaurant_id = None
@@ -147,9 +218,13 @@ def place_order(session, user):
     session.flush()
     return order_payload(order)
 
+
 def owned_order(session, user, order_id):
-    order = session.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id)
-                           .options(selectinload(Order.items)))
+    order = session.scalar(
+        select(Order)
+        .where(Order.id == order_id, Order.user_id == user.id)
+        .options(selectinload(Order.items))
+    )
     if order is None:
         raise HTTPException(404, "Order not found")
     return order
