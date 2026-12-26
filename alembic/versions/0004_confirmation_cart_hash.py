@@ -1,6 +1,3 @@
-import sqlalchemy as sa
-from alembic import op
-
 revision = "0004_confirmation_cart_hash"
 down_revision = "0003_order_confirmations"
 branch_labels = None
