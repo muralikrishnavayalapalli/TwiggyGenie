@@ -1,17 +1,12 @@
 import asyncio
 import json
-import socket
-import threading
-import time
 from uuid import uuid4
 
 import httpx
-import uvicorn
 from fastapi.testclient import TestClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from app.clock import current_time
 from app.config import Settings
 from app.main import app
 
@@ -34,12 +29,6 @@ def signup_token():
     return response.json()["token"]
 
 
-def available_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def tool_data(result):
     if result.structuredContent is not None:
         return result.structuredContent
@@ -52,26 +41,9 @@ def test_render_hostname_is_allowed():
     assert "https://demo.onrender.com" in configured.mcp_origins
 
 
-def test_sdk_client_auth_tools_and_order_lifecycle(monkeypatch):
-    # conftest freezes the REST clock; MCP tools need the same fixed opening hour.
-    frozen = app.dependency_overrides[current_time]
-    monkeypatch.setattr("app.mcp.current_time", frozen)
+def test_sdk_client_auth_tools_and_order_lifecycle(server):
     token = signup_token()
-    port = available_port()
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    url = f"http://127.0.0.1:{port}/mcp"
-
-    for _ in range(50):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                break
-        except OSError:
-            time.sleep(0.1)
-    else:
-        server.should_exit = True
-        raise RuntimeError("MCP integration server did not start")
+    url = f"{server}/mcp"
 
     stateless = httpx.post(
         url,
@@ -119,6 +91,7 @@ def test_sdk_client_auth_tools_and_order_lifecycle(monkeypatch):
                     "get_menu",
                     "add_to_cart",
                     "view_cart",
+                    "update_cart_item",
                     "preview_order",
                     "place_order",
                     "track_order",
@@ -146,8 +119,4 @@ def test_sdk_client_auth_tools_and_order_lifecycle(monkeypatch):
                 cancelled = await session.call_tool("cancel_order", {"order_id": order_id})
                 assert not cancelled.isError
 
-    try:
-        asyncio.run(run_sdk_flow())
-    finally:
-        server.should_exit = True
-        thread.join(timeout=5)
+    asyncio.run(run_sdk_flow())

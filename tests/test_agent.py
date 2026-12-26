@@ -1,0 +1,95 @@
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.agent.rules import is_clear_yes, stated_budget
+
+
+@pytest.mark.parametrize("text", ["yes", "Yes, place the order", "go ahead", "confirm"])
+def test_clear_approval(text):
+    assert is_clear_yes(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["no", "don't place it", "do not confirm", "yes but remove the naan", "ok", "place 2 more"],
+)
+def test_anything_else_is_not_approval(text):
+    assert not is_clear_yes(text)
+
+
+def test_stated_budget():
+    assert stated_budget("something spicy under \u20b9300 in 30 minutes") == 300
+    assert stated_budget("arrives in under 30 minutes") is None
+
+
+def tool(name, **arguments):
+    call = {"id": str(uuid4()), "type": "function"}
+    call["function"] = {"name": name, "arguments": json.dumps(arguments)}
+    return {"content": "", "tool_calls": [call]}
+
+
+def script(monkeypatch, *answers):
+    queue = list(answers)
+
+    async def fake(messages, tools):
+        assert "place_order" not in {t["function"]["name"] for t in tools}
+        return queue.pop(0)
+
+    monkeypatch.setattr("app.agent.loop.complete", fake)
+
+
+def new_user(server, **profile):
+    body = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500, **profile}
+    token = httpx.post(f"{server}/api/eval/token", json=body).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def say(server, headers, message):
+    response = httpx.post(
+        f"{server}/api/chat", headers=headers, json={"message": message}, timeout=20
+    )
+    return [json.loads(part[6:]) for part in response.text.split("\n\n") if part]
+
+
+def reply(events):
+    return next(e["text"] for e in events if e["type"] == "text")
+
+
+def orders(server, headers):
+    return httpx.get(f"{server}/api/orders", headers=headers).json()
+
+
+def test_order_needs_the_users_own_yes(server, monkeypatch):
+    headers = new_user(server)
+    script(
+        monkeypatch,
+        tool("add_to_cart", dish_id="D0001"),
+        tool("place_order", confirmation_id="made-up"),
+        tool("preview_order", approve_budget=True),
+        {"content": "Sure, I will not order."},
+    )
+    assert "Reply yes" in reply(say(server, headers, "a masala dosa"))
+    assert orders(server, headers) == []
+    say(server, headers, "no, don't place it")
+    assert orders(server, headers) == []
+
+
+def test_yes_places_exactly_the_previewed_order(server, monkeypatch):
+    headers = new_user(server)
+    script(monkeypatch, tool("add_to_cart", dish_id="D0001"), tool("preview_order"))
+    say(server, headers, "a masala dosa")
+    assert "Order placed" in reply(say(server, headers, "yes"))
+    assert len(orders(server, headers)) == 1
+
+
+def test_large_order_is_approved_twice_then_confirmed(server, monkeypatch):
+    headers = new_user(server)
+    script(monkeypatch, tool("add_to_cart", dish_id="D0001", quantity=10), tool("preview_order"))
+    assert "above Rs 2000" in reply(say(server, headers, "10 dosas for the office"))
+    assert "saved budget" in reply(say(server, headers, "yes"))
+    assert "place this order" in reply(say(server, headers, "yes"))
+    assert orders(server, headers) == []
+    assert "Order placed" in reply(say(server, headers, "yes"))

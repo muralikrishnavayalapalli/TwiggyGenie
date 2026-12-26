@@ -14,7 +14,14 @@ from app.clock import current_time
 from app.config import settings
 from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
-from app.services.commerce import add_cart_item, cart_payload, get_cart, order_payload, owned_order
+from app.services.commerce import (
+    add_cart_item,
+    cart_payload,
+    get_cart,
+    order_payload,
+    owned_order,
+    set_cart_quantity,
+)
 from app.services.commerce import cancel_order as cancel_order_service
 from app.services.commerce import get_menu as get_menu_service
 from app.services.commerce import place_order as place_order_service
@@ -184,6 +191,14 @@ def add_to_cart(dish_id: str, quantity: int = Field(default=1, ge=1, le=99)) -> 
     """Add a dish after safety, city, and restaurant availability checks."""
     return _run_service(
         lambda session, user, now: add_cart_item(session, user, dish_id, quantity, now)
+    )
+
+
+@mcp.tool()
+def update_cart_item(dish_id: str, quantity: int = Field(ge=0, le=99)) -> CartResult:
+    """Set the quantity of a dish already in the cart. Use 0 to remove it."""
+    return _run_service(
+        lambda session, user, now: set_cart_quantity(session, user, dish_id, quantity, now)
     )
 
 

@@ -1,11 +1,13 @@
 import hashlib
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
+from app.api.chat import router as chat_router
 from app.api.eval import router as eval_router
 from app.api.health import router as health_router
 from app.api.orders import router as orders_router
@@ -62,4 +64,12 @@ app.include_router(eval_router, prefix="/api")
 app.include_router(restaurants_router, prefix="/api")
 app.include_router(cart_router, prefix="/api")
 app.include_router(orders_router, prefix="/api")
+app.include_router(chat_router, prefix="/api")
+
+
+@app.get("/", include_in_schema=False)
+def web_app():
+    return FileResponse(Path(__file__).parent / "web" / "index.html")
+
+
 app.mount("/", mcp_app)

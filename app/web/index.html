@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twiggy Genie</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 16px; }
+  form, #app { display: grid; gap: 8px; }
+  form { max-width: 360px; }
+  input, select, button { font: inherit; padding: 8px; }
+  #app { grid-template-columns: 2fr 1fr; }
+  #log { border: 1px solid #ccc; height: 65vh; overflow-y: auto; padding: 8px; }
+  #log p { white-space: pre-wrap; margin: 6px 0; }
+  .user { text-align: right; color: #0b57d0; }
+  .tool { color: #777; font-size: 13px; }
+  #send { max-width: none; grid-template-columns: 1fr auto; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) { #app { grid-template-columns: 1fr; } }
+</style>
+<h1>Twiggy Genie</h1>
+<form id="auth">
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="password" type="password" placeholder="Password (8+ characters)"
+         minlength="8" required>
+  <p>New account details (not needed to log in)</p>
+  <select name="city">
+    <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+    <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+  </select>
+  <select name="diet">
+    <option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option>
+  </select>
+  <input name="allergens" placeholder="Allergens, e.g. peanut, dairy">
+  <input name="budget" type="number" value="500" min="1">
+  <input name="address" placeholder="Delivery address">
+  <button name="action" value="signup">Sign up</button>
+  <button name="action" value="login">Log in</button>
+  <p id="problem" role="alert"></p>
+</form>
+<div id="app" hidden>
+  <section>
+    <div id="log" aria-live="polite"></div>
+    <form id="send">
+      <input id="message" placeholder="Something spicy under 300" maxlength="1000" required>
+      <button>Send</button>
+    </form>
+  </section>
+  <aside><h2>Cart</h2><div id="cart">Empty</div></aside>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = "";
+
+function line(text, kind) {
+  const p = document.createElement("p");
+  p.textContent = text;
+  p.className = kind || "";
+  $("log").append(p);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function api(path, method, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  return fetch("/api" + path, { method, headers, body: body && JSON.stringify(body) });
+}
+
+function showCart(cart) {
+  const rows = cart.items.map((i) => `${i.quantity} x ${i.name}: Rs ${i.line_total}`);
+  $("cart").textContent = rows.length ? [...rows, `Total: Rs ${cart.total}`].join("\n") : "Empty";
+  $("cart").style.whiteSpace = "pre-line";
+}
+
+$("auth").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const signup = e.submitter.value === "signup";
+  const body = { email: f.email, password: f.password };
+  if (signup) {
+    Object.assign(body, { city: f.city, diet: f.diet, budget: Number(f.budget),
+      allergens: f.allergens.split(",").map((a) => a.trim()).filter(Boolean) });
+  }
+  const res = await api(signup ? "/auth/signup" : "/auth/login", "POST", body);
+  const data = await res.json();
+  if (!res.ok) {
+    $("problem").textContent = typeof data.detail === "string"
+      ? data.detail : data.detail.map((d) => d.msg).join("; ");
+    return;
+  }
+  token = data.token;
+  if (signup && f.address) await api("/auth/profile", "PATCH", { address: f.address });
+  e.target.hidden = true;
+  $("app").hidden = false;
+  showCart(await (await api("/cart", "GET")).json());
+};
+
+$("send").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $("message");
+  const button = e.target.querySelector("button");
+  const message = input.value;
+  input.value = "";
+  button.disabled = true;
+  line(message, "user");
+  try {
+    const res = await api("/chat", "POST", { message });
+    if (!res.ok) throw new Error("Request failed. Please log in again.");
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
+      for (const part of parts) {
+        const item = JSON.parse(part.slice(6));
+        if (item.type === "text") line(item.text);
+        if (item.type === "error") line(item.message);
+        if (item.type === "cart") showCart(item.cart);
+        if (item.type === "tool_call") line(`→ ${item.name} ${JSON.stringify(item.arguments)}`, "tool");
+        if (item.type === "tool_result" && !item.ok) line(`✗ ${item.error}`, "tool");
+      }
+    }
+  } catch (error) {
+    line(error.message);
+  }
+  button.disabled = false;
+};
+</script>
+</html>

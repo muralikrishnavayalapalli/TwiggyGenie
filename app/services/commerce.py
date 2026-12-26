@@ -81,6 +81,23 @@ def empty_cart(cart, now):
     cart.updated_at = now
 
 
+def set_cart_quantity(session, user, dish_id, quantity, now):
+    cart = get_cart(session, user, now, lock=True)
+    item = next((i for i in cart.items if i.dish_id == dish_id), None)
+    if item is None:
+        raise HTTPException(404, "ITEM_NOT_IN_CART")
+    if quantity == 0:
+        cart.items.remove(item)
+        if not cart.items:
+            cart.restaurant_id = None
+    else:
+        check_dish_safety(item.dish, user)
+        item.quantity = quantity
+    cart.updated_at = now
+    session.flush()
+    return cart_payload(cart)
+
+
 def check_can_order(restaurant, user, now):
     if restaurant.city.casefold() != user.city.casefold():
         raise HTTPException(409, "CITY_MISMATCH")
