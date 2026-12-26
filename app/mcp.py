@@ -12,13 +12,7 @@ from pydantic import BaseModel, Field
 from app.clock import current_time
 from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
-from app.services.commerce import (
-    add_cart_item,
-    cart_payload,
-    get_cart,
-    order_payload,
-    owned_order,
-)
+from app.services.commerce import add_cart_item, cart_payload, get_cart, order_payload, owned_order
 from app.services.commerce import cancel_order as cancel_order_service
 from app.services.commerce import get_menu as get_menu_service
 from app.services.commerce import place_order as place_order_service
@@ -148,8 +142,7 @@ def search_restaurants(
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
 ) -> list[RestaurantResult]:
-    """Search restaurants and matching dish names
-    with dietary, price, rating, ETA, and spice filters."""
+    """Search restaurants and matching dishes with dietary, price, rating, ETA, and spice filters."""
     return _run_service(
         lambda session, user, now: search_restaurants_service(
             session,
