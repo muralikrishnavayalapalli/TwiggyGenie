@@ -8,14 +8,10 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("order_confirmations", sa.Column("cart_hash", sa.String(64), nullable=True))
-    op.execute(
-        "UPDATE order_confirmations SET cart_hash = "
-        "'0000000000000000000000000000000000000000000000000000000000000000' "
-        "WHERE cart_hash IS NULL"
-    )
-    op.alter_column("order_confirmations", "cart_hash", nullable=False)
+    # Revision 0003 already creates cart_hash with the required constraints.
+    pass
 
 
 def downgrade():
-    op.drop_column("order_confirmations", "cart_hash")
+    # Revision 0003 owns cart_hash, so this revision must not remove it.
+    pass
