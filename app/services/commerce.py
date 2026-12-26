@@ -341,3 +341,6 @@ def owned_order(session, user, order_id):
     if order is None:
         raise HTTPException(404, "ORDER_NOT_FOUND")
     return order
+
+
+# Shared menu and cancel service logic will be added in a follow-up patch.
