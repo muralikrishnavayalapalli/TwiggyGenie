@@ -82,7 +82,9 @@ def test_place_order_requires_confirmation_id():
     add_dish(headers)
     assert client.post("/api/orders", headers=headers, json={}).status_code == 400
     assert (
-        client.post("/api/orders", headers=headers, json={"confirmation_id": str(uuid4())}).status_code
+        client.post(
+            "/api/orders", headers=headers, json={"confirmation_id": str(uuid4())}
+        ).status_code
         == 409
     )
 
@@ -112,11 +114,16 @@ def test_confirmation_reused_is_rejected():
     headers = auth(u)
     add_dish(headers)
     confirmation_id = preview(headers)
-    assert client.post(
-        "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
+        ).status_code
+        == 200
+    )
     add_dish(headers)
-    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    response = client.post(
+        "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
+    )
     assert response.status_code == 409
     assert response.json()["detail"] == "CONFIRMATION_ALREADY_USED"
 
@@ -142,7 +149,9 @@ def test_same_total_different_cart_is_rejected():
     assert client.delete("/api/cart/items/D0001", headers=headers).status_code == 200
     add_dish(headers, "D0003")
     assert client.get("/api/cart", headers=headers).json()["total"] == 343
-    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    response = client.post(
+        "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
+    )
     assert response.status_code == 409
     assert response.json()["detail"] == "CART_CHANGED"
 
@@ -167,7 +176,9 @@ def test_place_order_fails_if_cart_changed_after_confirmation():
     add_dish(headers)
     confirmation_id = preview(headers)
     client.post("/api/cart/items", headers=headers, json={"dish_id": "D0003"})
-    response = client.post("/api/orders", headers=headers, json={"confirmation_id": confirmation_id})
+    response = client.post(
+        "/api/orders", headers=headers, json={"confirmation_id": confirmation_id}
+    )
     assert response.status_code == 409
     assert response.json()["detail"] == "CART_CHANGED"
 
