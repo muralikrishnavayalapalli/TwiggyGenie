@@ -5,6 +5,7 @@ import threading
 import time
 from uuid import uuid4
 
+import httpx
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
@@ -67,9 +68,7 @@ def test_sdk_client_auth_tools_and_order_lifecycle():
             url, headers={"Authorization": "Bearer invalid-token"}
         ) as (read_stream, write_stream, _):
             async with ClientSession(read_stream, write_stream) as session:
-                # Expect exception for invalid bearer token
-                exc_info = pytest.raises(Exception)
-                with exc_info:
+                with pytest.raises(httpx.HTTPStatusError):
                     await session.initialize()
 
         async with streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}) as (
