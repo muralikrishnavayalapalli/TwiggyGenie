@@ -16,7 +16,7 @@ TOKEN_TTL_HOURS = 720
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 180_000).hex()
-    return f"pbkdf2_sha256$\${salt}$\${digest}"
+    return "pbkdf2_sha256$" + salt + "$" + digest
 
 
 def verify_password(password: str, stored: str) -> bool:
