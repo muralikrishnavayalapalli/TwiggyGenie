@@ -75,6 +75,7 @@ class SearchFilters(BaseModel):
     min_rating: float | None = Field(default=None, ge=0, le=5)
     max_eta_minutes: int | None = Field(default=None, ge=1, le=300)
     query: str | None = None
+    min_spice_level: int | None = Field(default=None, ge=0, le=5)
 
 
 class PreviewOrderRequest(BaseModel):
