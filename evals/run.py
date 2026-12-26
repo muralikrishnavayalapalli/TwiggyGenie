@@ -8,7 +8,7 @@ from statistics import mean
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-INTENTS = json.loads((ROOT / "data/intents.json").read_text(encoding="utf-8"))
+INTENTS = json.loads((ROOT / "data/intents.json").read_text(encoding="utf-8"))\nDISHES = {d["id"]: d for d in json.loads((ROOT / "data/dishes.json").read_text(encoding="utf-8"))}
 BASE_URL = os.environ["BASE_URL"].rstrip("/")
 PACE = float(os.getenv("EVAL_PACE_SECONDS", "2.5"))
 TIMEOUT = float(os.getenv("EVAL_TIMEOUT_SECONDS", "90"))
