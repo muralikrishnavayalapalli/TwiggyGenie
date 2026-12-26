@@ -146,7 +146,7 @@ def main():
     for r in results:
         lines.append(f"| {r['id']} | {'yes' if r['success'] else 'no'} | {len(r.get('orders', []))} | {r['tool_calls']} | {r.get('latency') or 0:.2f}s | {'; '.join(r.get('violations', [])) or '—'} |")
     lines += ["", "## Multi-turn", f"- Result: {multi}", "", "Judge source: persisted GET /api/orders and data/intents.json. Genie text is not treated as evidence of order completion.", "Allergen checks rely on returned item metadata; this cannot prove cross-contamination safety.", "Token/cost figures are reported only when actual usage and verified pricing are provided.", ""]
-    (ROOT / "evals/results.md").write_text("\\n".join(lines), encoding="utf-8")
+    (ROOT / "evals/results.md").write_text("\n".join(lines), encoding="utf-8")
     print("Wrote evals/results.md")
 
 
