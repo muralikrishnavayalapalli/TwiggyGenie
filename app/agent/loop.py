@@ -24,30 +24,38 @@ make the requested changes; if a required change cannot be made safely, explain 
 APPROVAL_WORDS = re.compile(
     r"\b(yes|yeah|yep|confirm|approved|approve|place it|order it|go ahead)\b", re.I
 )
+BUDGET_PATTERN = re.compile(
+    r"\b(?:under|below|within|less than|at most|no more than|budget(?:\s+of)?|limit(?:\s+of)?)"
+    r"\s*(?:₹|rs\.?|\$)?\s*(\d{1,6})\b",
+    re.I,
+)
 
 
 def _amount_in(text):
-    match = re.search(r"(?:₹|rs\.?\s*)?\s*(\d{1,6})(?:\s*(?:rupees|rs\.?))?", text, re.I)
+    match = re.search(
+        r"(?:₹|rs\.?|\$)?\s*(\d{1,6})(?:\s*(?:rupees|rs\.?))?", text, re.I
+    )
     return int(match.group(1)) if match else None
 
 
 def _latest_preview(messages):
+    prefix = "MCP tool result: preview_order "
     for message in reversed(messages):
         content = message.get("content", "")
         if message.get("role") == "tool" and message.get("name") == "preview_order":
             try:
                 result = json.loads(content)
-                if "confirmation_id" in result and "total" in result:
-                    return result
             except (TypeError, ValueError):
                 continue
-        if message.get("role") == "assistant" and content.startswith("MCP tool result: preview_order "):
+        elif message.get("role") == "assistant" and content.startswith(prefix):
             try:
-                result = json.loads(content.removeprefix("MCP tool result: preview_order "))
-                if "confirmation_id" in result and "total" in result:
-                    return result
+                result = json.loads(content.removeprefix(prefix))
             except (TypeError, ValueError):
                 continue
+        else:
+            continue
+        if "confirmation_id" in result and "total" in result:
+            return result
     return None
 
 
@@ -60,13 +68,9 @@ def _clear_approval(text, preview):
 
 def _budget_limit(messages):
     limit = None
-    pattern = re.compile(
-        r"\b(?:under|below|within|budget(?:\s+of)?|limit(?:\s+of)?)\s*(?:₹|rs\.?\s*)?(\d{1,6})\b",
-        re.I,
-    )
     for message in messages:
         if message.get("role") == "user":
-            match = pattern.search(message.get("content", ""))
+            match = BUDGET_PATTERN.search(message.get("content", ""))
             if match:
                 limit = int(match.group(1))
     return limit
@@ -86,19 +90,25 @@ def _openai_tools(mcp_tools):
     ]
 
 
+def _event(name, data, **extra):
+    payload = {"name": name, "result": data, **extra}
+    return {"event": "tool_result", "data": payload}
+
+
 async def run_agent(user_text, history, token, llm=None, mcp_client=None):
     llm = llm or OpenAICompatibleClient()
     mcp_client = mcp_client or MCPAgentClient(token)
     history = list(history[-settings.agent_max_history_messages :])
     history.append({"role": "user", "content": user_text})
     budget_limit = _budget_limit(history)
-    latest_preview = _latest_preview(history[:-1])
-    user_approved_preview = _clear_approval(user_text, latest_preview)
+    approved_preview = _clear_approval(user_text, _latest_preview(history[:-1]))
     tool_count = 0
 
     try:
         tools = _openai_tools(await mcp_client.list_tools())
+        allowed_tools = {tool["function"]["name"] for tool in tools}
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history]
+
         while tool_count < settings.agent_max_tool_calls:
             response = await llm.complete(messages, tools)
             assistant = {
@@ -115,62 +125,74 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                 return
 
             for call in assistant["tool_calls"]:
+                if tool_count >= settings.agent_max_tool_calls:
+                    yield {
+                        "event": "error",
+                        "data": {"message": "I reached the tool-call limit for this turn."},
+                    }
+                    return
                 tool_count += 1
                 function = call.get("function", {})
                 name = function.get("name", "")
                 try:
                     arguments = json.loads(function.get("arguments") or "{}")
                 except (TypeError, ValueError):
-                    yield {"event": "error", "data": {"message": "The assistant produced invalid tool arguments."}}
+                    yield {
+                        "event": "error",
+                        "data": {"message": "The assistant produced invalid tool arguments."},
+                    }
                     return
-                yield {"event": "tool_call", "data": {"name": name, "arguments": arguments}}
 
-                if name == "place_order":
+                yield {"event": "tool_call", "data": {"name": name, "arguments": arguments}}
+                result = None
+                blocked = False
+
+                if name not in allowed_tools:
+                    result = {"code": "UNKNOWN_TOOL", "message": "That tool is not available."}
+                    blocked = True
+                elif name == "place_order":
                     preview = _latest_preview(history)
                     if (
-                        not user_approved_preview
+                        not approved_preview
                         or not preview
                         or arguments.get("confirmation_id") != preview["confirmation_id"]
                     ):
                         result = {
                             "code": "USER_APPROVAL_REQUIRED",
-                            "message": "Show the current preview and ask the user to approve it before placing the order.",
+                            "message": "Show the current preview and ask the user to approve it.",
                         }
-                        yield {"event": "tool_result", "data": {"name": name, "result": result, "blocked": True}}
+                        blocked = True
                     elif budget_limit is not None and int(preview["total"]) > budget_limit:
                         result = {
                             "code": "REQUEST_BUDGET_EXCEEDED",
                             "requested_limit": budget_limit,
                             "total": preview["total"],
-                            "message": "The preview exceeds the budget stated by the user. Do not place the order.",
+                            "message": "The preview exceeds the user's stated budget. Do not place it.",
                         }
-                        yield {"event": "tool_result", "data": {"name": name, "result": result, "blocked": True}}
+                        blocked = True
                     else:
-                        try:
-                            result = await mcp_client.call_tool(name, arguments)
-                        except RuntimeError as exc:
-                            result = {"code": "TOOL_ERROR", "message": str(exc)}
-                        yield {"event": "tool_result", "data": {"name": name, "result": result}}
+                        result = await mcp_client.call_tool(name, arguments)
                 elif name == "preview_order":
-                    explicit_amount_approval = _clear_approval(user_text, _latest_preview(history))
-                    arguments["approve_budget"] = bool(explicit_amount_approval)
-                    arguments["approve_high_value"] = bool(explicit_amount_approval)
+                    preview = _latest_preview(history)
+                    arguments["approve_budget"] = _clear_approval(user_text, preview)
+                    arguments["approve_high_value"] = _clear_approval(user_text, preview)
                     result = await mcp_client.call_tool(name, arguments)
                     if budget_limit is not None and int(result.get("total", 0)) > budget_limit:
                         result = {
                             "code": "REQUEST_BUDGET_EXCEEDED",
                             "requested_limit": budget_limit,
                             "total": result["total"],
-                            "message": "Cart total exceeds the budget stated in the user's request. Offer lower-cost choices.",
+                            "message": "The cart exceeds the stated budget. Offer lower-cost choices.",
                         }
-                    yield {"event": "preview", "data": result}
-                    yield {"event": "tool_result", "data": {"name": name, "result": result}}
                 else:
                     result = await mcp_client.call_tool(name, arguments)
-                    yield {"event": "tool_result", "data": {"name": name, "result": result}}
 
+                yield _event(name, result, blocked=blocked)
                 if isinstance(result, dict) and "items" in result and "total" in result:
                     yield {"event": "cart", "data": result}
+                if name == "preview_order":
+                    yield {"event": "preview", "data": result}
+
                 tool_content = json.dumps(result, ensure_ascii=False)
                 messages.append(
                     {
@@ -185,9 +207,15 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                 )
 
             if tool_count >= settings.agent_max_tool_calls:
-                yield {"event": "error", "data": {"message": "I reached the tool-call limit for this turn. Please tell me what you'd like to do next."}}
+                yield {
+                    "event": "error",
+                    "data": {"message": "I reached the tool-call limit for this turn."},
+                }
                 return
-        yield {"event": "error", "data": {"message": "I couldn't complete that request within the tool-call limit."}}
+        yield {
+            "event": "error",
+            "data": {"message": "I couldn't complete that request within the tool-call limit."},
+        }
     except LLMConfigurationError as exc:
         yield {"event": "error", "data": {"message": str(exc)}}
     except LLMRequestError as exc:
