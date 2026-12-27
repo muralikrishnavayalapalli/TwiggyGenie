@@ -54,7 +54,8 @@ The current committed `evals/results.md` says **not run yet**; it contains no me
 
 ## Limitations
 
-- This is a backend/API and MCP service; no dedicated web chat UI is documented here.
+- Web chat is available at `/` with sign-up, log-in, chat, tool trace, and cart UI (`app/web/index.html`).
+- The MCP server exposes 9 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
 - Evaluation results are pending in the repository. The runner's current report may not establish task fulfillment if no orders or SSE events are observed.
 - Token usage and cost are unavailable unless actual usage metadata and verified provider prices are supplied.
 - Menu allergen data does not guarantee prevention of kitchen cross-contamination.

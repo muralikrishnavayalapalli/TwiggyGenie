@@ -23,7 +23,7 @@ APPROVAL_FLAGS = {
     "BUDGET_APPROVAL_REQUIRED": "approve_budget",
 }
 MAX_TOOL_CALLS = 10
-KEPT_TURNS = 4
+KEPT_TURNS = 2
 
 PROMPT = """You are Genie, a food ordering assistant for Twiggy. Use the tools; never invent
 restaurants, dishes, prices or ids. The user's saved diet, allergens and city are enforced by
@@ -212,12 +212,6 @@ async def handle_request(mcp, state: dict, text: str):
         if previewed:
             reply = previewed
             break
-        if not requested and cart_changed:
-            events, reply, _ = await preview(mcp, state, {})
-            for item in events:
-                yield item
-            break
-
     turn.append({"role": "assistant", "content": reply})
     state["turns"].append(turn)
     yield event("text", text=reply)

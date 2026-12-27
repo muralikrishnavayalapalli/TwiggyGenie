@@ -33,4 +33,5 @@ flowchart TD
 - The committed `evals/results.md` currently says the evaluation has not run; it does not substantiate task success, token totals, or cost.
 - The current evaluation runner's event parsing and success criteria need validation against deployed stream behavior before its metrics are treated as reliable task-completion evidence.
 - Allergen metadata cannot guarantee protection from cross-contamination.
-- This architecture describes the backend and MCP integration; it does not include a dedicated web chat frontend.
+- Web chat at `/` is served from `app/web/index.html` and supports sign-up, log-in, chat, tool trace, and cart display.
+- The MCP server exposes 9 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order.
