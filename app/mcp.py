@@ -40,6 +40,13 @@ mcp = FastMCP(
 )
 
 
+class MatchingDish(BaseModel):
+    id: str
+    name: str
+    price: int
+    spice_level: int
+
+
 class RestaurantResult(BaseModel):
     id: str
     name: str
@@ -49,6 +56,7 @@ class RestaurantResult(BaseModel):
     price_band: int
     is_open: bool
     eta_minutes: int
+    matching_dishes: list[MatchingDish]
 
 
 class MenuDish(BaseModel):
