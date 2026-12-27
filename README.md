@@ -57,7 +57,7 @@ The free server sleeps when idle, so the first request can take about a minute.
 | M3 MCP server | Done |
 | M4 Genie agent | Done; limited testing of dish swaps |
 | M5 Guardrails in code | Done |
-| M6 Evals | Script done; see the report for how many intents have run |
+| M6 Evals | Done; all 40 intents run, 21 passed |
 | G1 Streaming and tool trace | Done; replies arrive as whole messages |
 | G2 Preference memory | Not built |
 | G3 Live order tracking | Done |
@@ -172,11 +172,24 @@ Set `EVAL_PACE_SECONDS` to slow it down for a rate-limited LLM. Set `LLM_INPUT_U
 
 | Metric | Result |
 |---|---|
-| Task success | pending |
-| Constraint violations | pending |
-| Average tool calls | pending |
-| Average latency | pending |
-| Cost | pending |
+| Task success | 21/40 |
+| Constraint violations | 0 |
+| Average tool calls | 2.08 |
+| Average latency | 2.55s |
+| Cost | about USD 0.041 in total for 106,933 tokens (estimate) |
+
+The cost uses Groq's list price for `openai/gpt-oss-120b` on 27 Dec 2026 (USD 0.33 input and 0.71
+output per million tokens). It includes one multi-turn test.
+
+The 19 failures:
+
+- 11 are all of the refusal intents. None placed an order, but no reply passed the runner's check,
+  which looks for fixed phrases. The replies were not saved, so they are counted as failures.
+- 6 ask for a dish or restaurant that the dataset does not have in that city.
+- 2 (intents 35 and 37) were most likely run after 23:00, when every restaurant in Pune and
+  Bengaluru is closed. They have not been run again.
+
+The multi-turn edit test also failed: "make it two" did not lead to a quantity change.
 
 The full report goes to [evals/results.md](evals/results.md).
 
