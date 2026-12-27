@@ -12,10 +12,18 @@ from app.db.session import SessionLocal
 
 
 def signup(server):
-    response = httpx.post(f"{server}/api/auth/signup", json={
-        "email": f"{uuid4()}@example.com", "password": "securepass123",
-        "city": "Bengaluru", "diet": "veg", "allergens": [], "budget": 100000,
-    }, timeout=10)
+    response = httpx.post(
+        f"{server}/api/auth/signup",
+        json={
+            "email": f"{uuid4()}@example.com",
+            "password": "securepass123",
+            "city": "Bengaluru",
+            "diet": "veg",
+            "allergens": [],
+            "budget": 100000,
+        },
+        timeout=10,
+    )
     assert response.status_code == 201, response.text
     return response.json()["token"]
 
@@ -57,7 +65,15 @@ def test_mcp_rejects_expired_bearer_token(server):
         assert row is not None
         row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
         session.commit()
-    response = httpx.post(f"{server}/mcp", headers={"Authorization": f"Bearer {token}"}, json={
-        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
-    }, timeout=10)
+    response = httpx.post(
+        f"{server}/mcp",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {},
+        },
+        timeout=10,
+    )
     assert response.status_code == 401

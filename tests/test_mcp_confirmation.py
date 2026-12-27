@@ -7,10 +7,18 @@ from mcp.client.streamable_http import streamablehttp_client
 
 
 def signup(server, budget=100000):
-    response = httpx.post(f"{server}/api/auth/signup", json={
-        "email": f"{uuid4()}@example.com", "password": "securepass123",
-        "city": "Bengaluru", "diet": "veg", "allergens": [], "budget": budget,
-    }, timeout=10)
+    response = httpx.post(
+        f"{server}/api/auth/signup",
+        json={
+            "email": f"{uuid4()}@example.com",
+            "password": "securepass123",
+            "city": "Bengaluru",
+            "diet": "veg",
+            "allergens": [],
+            "budget": budget,
+        },
+        timeout=10,
+    )
     assert response.status_code == 201, response.text
     return response.json()["token"]
 
@@ -25,9 +33,7 @@ def test_confirmation_is_user_bound_single_use_and_required(server):
             async with ClientSession(read_a, write_a) as user_a:
                 await user_a.initialize()
                 assert not (await user_a.call_tool("add_to_cart", {"dish_id": "D0001"})).isError
-                missing = await user_a.call_tool(
-                    "place_order", {"confirmation_id": str(uuid4())}
-                )
+                missing = await user_a.call_tool("place_order", {"confirmation_id": str(uuid4())})
                 assert missing.isError
                 preview = await user_a.call_tool("preview_order", {})
                 confirmation_id = preview.structuredContent["confirmation_id"]
@@ -42,9 +48,7 @@ def test_confirmation_is_user_bound_single_use_and_required(server):
                         assert foreign.isError
                 placed = await user_a.call_tool("place_order", {"confirmation_id": confirmation_id})
                 assert not placed.isError
-                replay = await user_a.call_tool(
-                    "place_order", {"confirmation_id": confirmation_id}
-                )
+                replay = await user_a.call_tool("place_order", {"confirmation_id": confirmation_id})
                 assert replay.isError
 
     asyncio.run(run())

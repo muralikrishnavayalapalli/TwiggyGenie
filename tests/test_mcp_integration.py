@@ -7,10 +7,18 @@ from mcp.client.streamable_http import streamablehttp_client
 
 
 def signup(server):
-    response = httpx.post(f"{server}/api/auth/signup", json={
-        "email": f"{uuid4()}@example.com", "password": "securepass123",
-        "city": "Bengaluru", "diet": "veg", "allergens": [], "budget": 100000,
-    }, timeout=10)
+    response = httpx.post(
+        f"{server}/api/auth/signup",
+        json={
+            "email": f"{uuid4()}@example.com",
+            "password": "securepass123",
+            "city": "Bengaluru",
+            "diet": "veg",
+            "allergens": [],
+            "budget": 100000,
+        },
+        timeout=10,
+    )
     assert response.status_code == 201, response.text
     return response.json()["token"]
 
@@ -27,8 +35,15 @@ def test_official_mcp_client_completes_tool_and_order_flow(server):
                 listed = await session.list_tools()
                 names = {tool.name for tool in listed.tools}
                 expected = {
-                    "search_restaurants", "get_menu", "add_to_cart", "update_cart_item",
-                    "view_cart", "preview_order", "place_order", "track_order", "cancel_order",
+                    "search_restaurants",
+                    "get_menu",
+                    "add_to_cart",
+                    "update_cart_item",
+                    "view_cart",
+                    "preview_order",
+                    "place_order",
+                    "track_order",
+                    "cancel_order",
                 }
                 assert expected <= names
                 search = await session.call_tool("search_restaurants", {"query": "dosa"})
@@ -56,7 +71,15 @@ def test_official_mcp_client_completes_tool_and_order_flow(server):
 
 def test_mcp_endpoint_rejects_missing_and_invalid_tokens(server):
     for headers in ({}, {"Authorization": "Bearer invalid-token"}):
-        response = httpx.post(f"{server}/mcp", headers=headers, json={
-            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
-        }, timeout=10)
+        response = httpx.post(
+            f"{server}/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {},
+            },
+            timeout=10,
+        )
         assert response.status_code == 401
