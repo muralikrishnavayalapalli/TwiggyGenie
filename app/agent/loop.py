@@ -144,6 +144,7 @@ async def handle_request(mcp, state: dict, text: str):
     turn = [{"role": "user", "content": text}]
     history = [message for past in state["turns"] for message in past]
     calls = 0
+    cart_changed = False
     while True:
         system = PROMPT
         if state.get("limit"):
@@ -180,15 +181,23 @@ async def handle_request(mcp, state: dict, text: str):
                     if name in ("add_to_cart", "update_cart_item", "view_cart"):
                         state.pop("pending", None)
                         previewed = None
+                        if name in ("add_to_cart", "update_cart_item"):
+                            cart_changed = True
                         yield event("cart", cart=data)
                 yield event("tool_result", name=name, ok=True)
             except (ToolFailed, ValueError) as error:
                 output = str(error)
                 yield event("tool_result", name=name, ok=False, error=output[:200])
             turn.append({"role": "tool", "tool_call_id": call["id"], "content": output})
-        # The preview text is written by code, so the user sees exactly what "yes" approves.
+        # A cart mutation must end with a server-generated preview, not model-authored
+        # totals or approval instructions.
         if previewed:
             reply = previewed
+            break
+        if not requested and cart_changed:
+            events, reply, _ = await preview(mcp, state, {})
+            for item in events:
+                yield item
             break
 
     turn.append({"role": "assistant", "content": reply})
@@ -205,8 +214,11 @@ async def run_turn(token: str, state: dict, text: str):
         async with streamablehttp_client(url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as mcp:
                 await mcp.initialize()
-                if state.get("pending") and is_clear_yes(text):
-                    handler = handle_yes(mcp, state)
+                if is_clear_yes(text):
+                    if state.get("pending"):
+                        handler = handle_yes(mcp, state)
+                    else:
+                        handler = handle_request(mcp, state, "preview my cart")
                 else:
                     handler = handle_request(mcp, state, text)
                 try:
