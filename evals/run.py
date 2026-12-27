@@ -258,7 +258,7 @@ def run_intent(intent):
             and "reply yes" in event_text(events).casefold()
         )
         if should_order and (previewed or approval_prompt):
-            for approval in range(approval_count):
+            for _approval in range(approval_count):
                 time.sleep(PACE)
                 yes_events, elapsed = send_chat(client, token, "yes")
                 approval_events.extend(yes_events)
