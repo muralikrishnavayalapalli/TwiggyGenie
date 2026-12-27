@@ -209,6 +209,8 @@ def search_restaurants(
     result = []
     for restaurant in session.scalars(statement).all():
         dishes = session.scalars(select(Dish).where(Dish.restaurant_id == restaurant.id)).all()
+        if name_query and name_query.casefold() not in restaurant.name.casefold():
+            dishes = [d for d in dishes if name_query.casefold() in d.name.casefold()]
         dishes = [d for d in dishes if not (set(d.allergens or []) & set(user.allergens or []))]
         if selected_diet == "jain":
             dishes = [d for d in dishes if d.veg_type == "veg" and d.jain_friendly]
@@ -222,11 +224,21 @@ def search_restaurants(
             dishes = [d for d in dishes if d.price <= max_price]
         if min_spice_level is not None:
             dishes = [d for d in dishes if d.spice_level >= min_spice_level]
-        if not dishes:
+        passing = [(d, eta_minutes(restaurant, user, d.prep_minutes)) for d in dishes]
+        if max_eta is not None:
+            passing = [(d, eta) for d, eta in passing if eta <= max_eta]
+        if not passing:
             continue
-        eta = eta_minutes(restaurant, user, max(d.prep_minutes for d in dishes))
-        if max_eta is not None and eta > max_eta:
-            continue
+        passing.sort(key=lambda item: item[1])
+        matching_dishes = [
+            {
+                "id": dish.id,
+                "name": dish.name,
+                "price": dish.price,
+                "spice_level": dish.spice_level,
+            }
+            for dish, _ in passing[:3]
+        ]
         result.append(
             {
                 "id": restaurant.id,
@@ -236,11 +248,11 @@ def search_restaurants(
                 "rating": restaurant.rating,
                 "price_band": restaurant.price_band,
                 "is_open": is_open_now(restaurant, now),
-                "eta_minutes": eta,
+                "eta_minutes": passing[0][1],
+                "matching_dishes": matching_dishes,
             }
         )
     return result
-
 
 def order_status(order, now):
     if order.cancelled_at is not None:
