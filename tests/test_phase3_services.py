@@ -7,10 +7,10 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.clock import current_time
-from app.db.models import User
+from app.db.models import Dish, User
 from app.db.session import SessionLocal
 from app.main import app
-from app.services.commerce import place_order
+from app.services.commerce import place_order, search_restaurants
 
 NOW = datetime(2026, 12, 26, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 client = TestClient(app)
@@ -55,6 +55,41 @@ def preview(headers):
 def test_profile_diet_is_search_default():
     resp = client.get("/api/restaurants", headers=auth(signup()), params={})
     assert resp.status_code == 200
+
+
+def test_search_eta_uses_fast_passing_dish():
+    u = signup()
+    with SessionLocal() as session:
+        user = session.get(User, u["profile"]["id"])
+        dishes = session.query(Dish).filter(Dish.restaurant_id == "R0001").all()
+        if len(dishes) < 2:
+            pytest.skip("Fixture restaurant needs at least two dishes")
+        dishes[0].prep_minutes = 250
+        dishes[1].prep_minutes = 1
+        session.flush()
+        results = search_restaurants(
+            session, user, None, None, None, None, None, 60, None, None, NOW
+        )
+        match = next((r for r in results if r["id"] == "R0001"), None)
+        assert match is not None
+        assert match["eta_minutes"] <= 60
+        assert dishes[1].name in [d["name"] for d in match["matching_dishes"]]
+
+
+def test_search_dish_query_returns_only_matching_dishes():
+    u = signup()
+    response = client.get(
+        "/api/restaurants", headers=auth(u), params={"query": "masala dosa"}
+    )
+    assert response.status_code == 200, response.text
+    results = response.json()
+    assert results
+    assert any(r["matching_dishes"] for r in results)
+    assert all(
+        "masala dosa" in dish["name"].casefold()
+        for restaurant in results
+        for dish in restaurant["matching_dishes"]
+    )
 
 
 def test_diet_violation_rejected_on_add():
