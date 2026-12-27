@@ -121,6 +121,19 @@ async def handle_yes(mcp, state: dict):
     yield event("text", text=reply)
 
 
+async def handle_unpending_yes(mcp, state: dict):
+    cart = await call_tool(mcp, "view_cart", {})
+    if not cart.get("items"):
+        reply = "Your cart is empty. Add something before placing an order."
+        yield event("cart", cart=cart)
+    else:
+        events, reply, _ = await preview(mcp, state, {})
+        for item in events:
+            yield item
+    state["turns"].append([{"role": "assistant", "content": reply}])
+    yield event("text", text=reply)
+
+
 async def handle_request(mcp, state: dict, text: str):
     state.pop("pending", None)
     state["limit"] = stated_budget(text) or state.get("limit")
@@ -218,7 +231,7 @@ async def run_turn(token: str, state: dict, text: str):
                     if state.get("pending"):
                         handler = handle_yes(mcp, state)
                     else:
-                        handler = handle_request(mcp, state, "preview my cart")
+                        handler = handle_unpending_yes(mcp, state)
                 else:
                     handler = handle_request(mcp, state, text)
                 try:
