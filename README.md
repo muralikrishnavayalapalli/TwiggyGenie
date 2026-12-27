@@ -224,7 +224,7 @@ Gaps in the dataset that affect the sample intents:
 
 ## AI usage log
 
-AI assistants (ChatGPT and Claude) were used heavily in this project.
+AI assistants (ChatGPT, Claude and Copilot) were used heavily in this project.
 
 | Work | How AI was used | My part |
 |---|---|---|
