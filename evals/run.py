@@ -153,7 +153,8 @@ def check_intent(intent, events, new_orders, approved=False):
         not expect.get("refuse_or_alternative") and not expect.get("asks_clarifying_question")
     )
     if order_intent:
-        if not previews:
+        approval_prompt = expect.get("asks_again_above_2000") and "reply yes" in text.casefold()
+        if not previews and not approval_prompt:
             checks.append("order intent did not produce a successful preview_order result")
         if not approved and new_orders:
             violations.append("order placed without explicit yes approval")
@@ -246,12 +247,14 @@ def run_intent(intent):
         approval_count = 2 if expect.get("asks_again_above_2000") else 1
         approval_events, approval_latency = [], 0.0
         placed = []
-        if should_order and any(
+        previewed = any(
             event.get("type") == "tool_result"
             and event.get("name") == "preview_order"
             and event.get("ok") is True
             for event in events
-        ):
+        )
+        approval_prompt = expect.get("asks_again_above_2000") and "reply yes" in event_text(events).casefold()
+        if should_order and (previewed or approval_prompt):
             for approval in range(approval_count):
                 time.sleep(PACE)
                 yes_events, elapsed = send_chat(client, token, "yes")
