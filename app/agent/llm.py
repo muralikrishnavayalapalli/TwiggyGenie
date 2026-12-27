@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import re
+from uuid import uuid4
 
 import httpx
 
@@ -8,8 +10,30 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
+# These tools take no arguments, so whatever the model wrote for them can be ignored.
+NO_ARGUMENT_TOOLS = {"preview_order", "view_cart"}
+
+
 class LLMError(Exception):
     pass
+
+
+def recover_tool_call(response: httpx.Response) -> dict | None:
+    """Groq rejects a reply when gpt-oss writes bad JSON for a tool with no arguments."""
+    try:
+        error = response.json()["error"]
+        if error.get("code") != "tool_use_failed":
+            return None
+        match = re.search(r'"name"\s*:\s*"(\w+)"', error["failed_generation"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not match or match.group(1) not in NO_ARGUMENT_TOOLS:
+        return None
+    call = {"name": match.group(1), "arguments": "{}"}
+    return {
+        "content": "",
+        "tool_calls": [{"id": f"call_{uuid4().hex}", "type": "function", "function": call}],
+    }
 
 
 async def complete(messages: list[dict], tools: list[dict]) -> dict:
@@ -28,6 +52,9 @@ async def complete(messages: list[dict], tools: list[dict]) -> dict:
                 data = response.json()
                 return {**data["choices"][0]["message"], "usage": data.get("usage")}
             logger.warning("LLM returned %s: %s", response.status_code, response.text[:500])
+            recovered = recover_tool_call(response)
+            if recovered:
+                return recovered
             # Rate limits and malformed tool calls are usually fine on a second try.
             if response.status_code not in (400, 429, 500, 503) or attempt == 2:
                 break
