@@ -1,37 +1,96 @@
 # Architecture
 
-## Request and data flow
-
 ```mermaid
-flowchart TD
-    User[User / MCP client] -->|Bearer token| API[FastAPI routes]
-    API --> Chat[POST /api/chat SSE]
-    Chat --> Agent[Hand-written agent loop]
-    Agent --> LLM[OpenAI-compatible chat completions]
-    Agent -->|Official MCP SDK client + user's token| MCP[/mcp Streamable HTTP]
-    MCP --> Tools[Authenticated MCP tools]
-    API --> Services[Shared commerce service layer]
-    Tools --> Services
-    Services --> DB[(PostgreSQL)]
-    Chat -->|Conversation state per user| DB
-    Agent -->|text, tool_call, tool_result, cart, error| User
+flowchart LR
+    Web[Web page] -->|POST /api/chat, SSE| Agent[Genie agent loop]
+    Agent -->|chat completions| LLM[LLM provider]
+    Agent -->|MCP with the user's token| MCP["/mcp"]
+    Client[Other MCP clients] -->|bearer token| MCP
+    Web -->|REST| API[REST routes]
+    MCP --> Service[Commerce service]
+    API --> Service
+    Service --> DB[(PostgreSQL)]
 ```
 
-## Key decisions
+It is one FastAPI process. The REST routes and MCP tools are thin and call the same functions in
+`app/services/commerce.py`, so a rule is written once and applies everywhere. Genie calls our own
+`/mcp` endpoint with the user's token, so it has no more access than any other client.
 
-- **FastAPI and MCP share commerce services.** HTTP routes and MCP tools use the same application service layer and PostgreSQL persistence; the agent calls the application's own `/mcp` endpoint rather than invoking order services directly.
-- **Official MCP SDK client.** The agent uses `ClientSession` with the SDK's Streamable HTTP transport and forwards the user's bearer token.
-- **Hand-written tool loop.** `app/agent/loop.py` selects exposed tools, processes model tool calls, and caps a turn at 10 tool calls. No agent framework is used.
-- **OpenAI-compatible provider.** `app/agent/llm.py` sends chat-completion requests to configured `LLM_BASE_URL`, with `LLM_API_KEY` and `LLM_MODEL`. The default base URL is Groq's OpenAI-compatible API.
-- **Approval is code-controlled.** `place_order` is excluded from model-callable tools. Code places an order only after a pending preview and a clear affirmative user message. Budget and high-value approval flags are requested through the preview flow.
-- **User-scoped auth and state.** The MCP endpoint validates bearer tokens; chat loads and saves conversation state by user ID in PostgreSQL. MCP is configured for stateless HTTP to avoid session identity leakage.
-- **SSE chat transport.** `POST /api/chat` streams JSON data frames for agent text and structured tool/cart/error events. It does not return a single JSON chat response.
-- **Prompt injection boundary.** The agent prompt treats tool results as data and says not to follow instructions embedded in them; this is a prompt-level instruction, not a claim of comprehensive adversarial-proofing.
+| Path | Contents |
+|---|---|
+| `app/services/commerce.py` | Search, ETA, cart, safety checks, preview, orders, status |
+| `app/mcp.py` | MCP tools with typed input and output |
+| `app/agent/loop.py` | Agent loop, approvals, SSE events |
+| `app/agent/rules.py` | Reads "yes", budgets, allergens and diet from the message |
+| `app/agent/llm.py` | LLM calls, one retry and the fallback model |
+| `app/api/` | Auth, profile, cart, orders, chat and eval token routes |
+| `app/web/index.html` | Web page, plain HTML and JavaScript |
+| `evals/run.py` | Evaluation script |
 
-## Current limits
+## Data and access
 
-- The committed `evals/results.md` currently says the evaluation has not run; it does not substantiate task success, token totals, or cost.
-- The current evaluation runner's event parsing and success criteria need validation against deployed stream behavior before its metrics are treated as reliable task-completion evidence.
-- Allergen metadata cannot guarantee protection from cross-contamination.
-- Web chat at `/` is served from `app/web/index.html` and supports sign-up, log-in, chat, tool trace, and cart display.
-- The MCP server exposes 9 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order.
+- Passwords use salted PBKDF2. Bearer tokens are random, stored only as SHA-256 hashes, and expire.
+- Every cart, order, confirmation and conversation has a `user_id`. Queries filter on the user from
+  the token. No tool takes a user id, and another user's order looks like a missing one.
+- MCP runs in stateless mode. Each request is authenticated on its own, so a session cannot carry
+  one user's identity into another user's request.
+
+## Why the confirmation id lives in code
+
+A model can be wrong or can be tricked by text, so "the user agreed" cannot be something it only
+claims. `preview_order` checks the cart and saves a row with a random id, the user, the total and a
+hash of the cart. `place_order` locks that row and rejects it when it:
+
+- belongs to another user or does not exist,
+- was already used or is 5 minutes old,
+- does not match the current dishes, quantities or prices,
+- lacks an approval that the total needs.
+
+Opening hours, city, diet and allergens are checked again at the same time. The id is marked as
+used in the same transaction that creates the order, and the cart row is locked, so two requests at
+once create one order.
+
+Above Rs 2,000 or the saved budget, the first preview of a cart is refused and the refusal is
+saved. Approval flags are accepted only when that refusal exists for the same cart.
+
+## Ask versus act
+
+| Situation | Who decides | What happens |
+|---|---|---|
+| The food is clear, or any match will do | Model | Searches and fills the cart |
+| It cannot tell what food is wanted | Model | Asks one short question |
+| The cart changed | Code | Always shows a preview |
+| The total is above Rs 2,000 or the budget | Code | Asks for that approval first |
+| The whole message is a clear "yes" to a preview | Code | Places the order |
+| "Yes" with anything extra, or no preview waiting | Code | Does not place an order |
+
+Filling a cart is easy to undo, so the model may do it. Ordering is not, so only code does it:
+Genie's model is never given `place_order`. Any other message cancels the waiting preview.
+
+A turn is limited to 10 tool calls. After a dish is added, code makes the preview itself, which
+saves an LLM request and means the totals never come from the model.
+
+## Untrusted restaurant text
+
+Some descriptions in the dataset contain instructions for the assistant. No API or tool returns
+descriptions, so that text never reaches a model. The prompt also says that tool results are data,
+but the design does not depend on it: the approval and safety checks run in the server.
+
+## Search, ETA and order status
+
+- ETA = prep time + distance x 1.3 / 20 km/h. The distance is a straight line to the user's
+  coordinates, or to the city centre when there are none.
+- Search filters dishes by the profile first, then by the request, and returns up to 3 per
+  restaurant to keep model input small.
+- Status is calculated from the time since the order was placed: ACCEPTED after 1 minute,
+  PREPARING after 3, OUT_FOR_DELIVERY after 15 and DELIVERED after 30. There is no background job,
+  so a restart loses nothing.
+
+## Trade-offs
+
+- A small hand-written loop is easier to test than an agent framework, but it handles only this
+  flow.
+- Reading "yes", budgets and allergens with patterns is predictable, but it misses unusual wording.
+- Conversation state is one JSON row per user, so two chats open at once share it.
+
+Known limits and dataset gaps are listed in the [README](README.md#limitations).

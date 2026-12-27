@@ -1,62 +1,183 @@
 # Twiggy Genie
 
-Food-ordering backend with a FastAPI API, authenticated MCP tools, and a streamed Genie chat agent. Live service: https://twiggygenie-4o2k.onrender.com
+Order food in plain language, from the Genie web chat or from any MCP client. Both use the same
+nine MCP tools, and the safety rules are in the server code.
 
-## Local setup
+- Live app: https://twiggygenie-4o2k.onrender.com
+- MCP endpoint: https://twiggygenie-4o2k.onrender.com/mcp
+- Design notes: [ARCHITECTURE.md](ARCHITECTURE.md)
 
-Requires Python 3.12 and PostgreSQL. Configure `.env` from `.env.example`, including `DATABASE_URL` and the LLM settings:
+Stack: Python 3.12, FastAPI, PostgreSQL, SQLAlchemy, Alembic, the official MCP Python SDK, and any
+LLM with an OpenAI-compatible chat API. It is deployed on Render with Neon Postgres and Groq.
+
+## Run it locally
+
+You need Python 3.12 and PostgreSQL with an empty database named `twiggy`.
 
 ```sh
+cp .env.example .env          # then set DATABASE_URL and LLM_API_KEY
 pip install -e ".[dev]"
 alembic upgrade head
-python -m app.db.seed
+python -m app.db.seed         # safe to run again
 uvicorn app.main:app --reload
 ```
 
-Health endpoint: `GET /api/health`.
+Open http://localhost:8000. Everything except the chat works without an LLM key.
 
-## Test token
+| Variable | Use |
+|---|---|
+| `DATABASE_URL` | Postgres URL starting with `postgresql+psycopg://` |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Main model |
+| `LLM_FALLBACK_MODEL` | Optional second model, used when the first is rate limited or down |
+| `LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_API_KEY` | Only if the fallback is on another provider |
+| `DELIVERY_SPEED_KMH`, `ROAD_FACTOR` | Travel time part of the ETA |
 
-For an evaluation profile, POST `/api/eval/token` with JSON such as:
+Run the checks (the tests need a migrated and seeded database):
 
-```json
-{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+```sh
+ruff check .
+alembic check
+pytest
 ```
 
-The response contains a bearer `token`. Use it as `Authorization: Bearer <token>` for authenticated API, chat, and MCP requests. This endpoint creates a fresh eval user; it is for testing, not public production authentication.
+## Get a test token
 
-## Chat API
+`POST /api/eval/token` creates a new user with the given profile and returns a bearer token.
 
-Send `POST /api/chat` with `{"message":"Find a vegetarian meal under 300"}` and the bearer header. The response is Server-Sent Events (SSE), with JSON data events such as text, tool_call, tool_result, cart, and error. Conversation state is stored per user in PostgreSQL.
+```sh
+curl -X POST https://twiggygenie-4o2k.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
 
-## MCP client
+- `diet`: `veg`, `jain`, `eggetarian` or `nonveg`
+- `allergens`: `dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`
+- `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Pune or Chennai
 
-MCP endpoint: `https://twiggygenie-4o2k.onrender.com/mcp` (local: `http://localhost:8000/mcp`). Configure a Streamable HTTP MCP client with this URL and an `Authorization: Bearer <token>` custom header. Example generic client configuration:
+Tokens last 30 days. The same token works for the REST API, the chat and MCP. Signing up in the
+web app also creates a token.
+
+## Connect an MCP client
+
+The server uses Streamable HTTP and needs `Authorization: Bearer <token>` on every request.
+
+Cursor (`~/.cursor/mcp.json`), or any client that supports remote servers with headers:
 
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
       "url": "https://twiggygenie-4o2k.onrender.com/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_EVAL_TOKEN"
-      }
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
 ```
 
-Use a fresh token from `/api/eval/token`; replace the placeholder locally and do not commit tokens.
+Claude Desktop (`claude_desktop_config.json`), through the `mcp-remote` bridge, which needs Node.js:
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": [
+        "-y", "mcp-remote", "https://twiggygenie-4o2k.onrender.com/mcp",
+        "--header", "Authorization:${AUTH_HEADER}"
+      ],
+      "env": { "AUTH_HEADER": "Bearer YOUR_TOKEN" }
+    }
+  }
+}
+```
+
+MCP Inspector:
+
+```sh
+npx @modelcontextprotocol/inspector --cli https://twiggygenie-4o2k.onrender.com/mcp \
+  --transport http --header "Authorization: Bearer YOUR_TOKEN" --method tools/list
+```
+
+## MCP tools
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `search_restaurants` | optional filters, listed below | Restaurants, up to 3 safe dishes each |
+| `get_menu` | `restaurant_id` | Full menu with diet, allergens, spice, price and prep time |
+| `add_to_cart` | `dish_id`, `quantity`, extra limits | Adds a dish after the safety checks |
+| `update_cart_item` | `dish_id`, `quantity` | Sets a quantity; 0 removes the dish |
+| `view_cart` | none | Items and total |
+| `preview_order` | two approval flags | Checks the cart, returns a `confirmation_id` |
+| `place_order` | `confirmation_id` | Places the previewed order |
+| `track_order` | `order_id` | Status of one of your orders |
+| `cancel_order` | `order_id` | Cancels while the order is PLACED or ACCEPTED |
+
+- Search filters: `query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`,
+  `min_spice_level`, `diet`, `exclude_allergens` and `city`. The saved city is always used.
+- Extra limits for `add_to_cart`: `diet` and `exclude_allergens`.
+- Approval flags: `approve_budget` and `approve_high_value`.
+
+Usual flow: `search_restaurants`, `add_to_cart`, `preview_order`, show the user the total, then
+`place_order`.
+
+## Guardrails
+
+All of these are in code (`app/services/commerce.py` and `app/agent/`), not only in the prompt.
+
+- **Allergens and diet** are checked when a dish is added, when its quantity changes, at preview
+  and again when the order is placed. Tool arguments can make the limits stricter, never looser.
+- **Limits said in chat**, such as "no peanuts" or "I'm vegetarian", are read by code and applied
+  to search and cart calls until an order is placed, even if the saved profile does not have them.
+- **Confirmation id** is needed for every order. It belongs to one user and one exact cart, works
+  once and expires after 5 minutes.
+- **Above Rs 2,000 or the saved budget**, the first preview of a cart is always refused with the
+  total. An approval flag counts only after that, so a client cannot send it on its first call.
+- **Hidden instructions** in restaurant descriptions never reach a model, because no tool returns
+  descriptions. The agent also has no `place_order` tool.
+- **Closed restaurants**, other cities and carts from two restaurants are rejected.
 
 ## Evaluation
 
-The current committed `evals/results.md` says **not run yet**; it contains no measured success rate, violations, latency, token usage, or cost. Do not treat metrics from an uncommitted report or a no-op response as verified task success. Run `python evals/run.py` with `BASE_URL` set to the deployed service to produce a report.
+`evals/run.py` sends the sample intents to the chat of a running server, each as a new user. Orders
+are judged from the saved order and the dish data. Questions and refusals are judged from the reply.
+
+```sh
+BASE_URL=https://twiggygenie-4o2k.onrender.com python evals/run.py --limit 25
+```
+
+Set `EVAL_PACE_SECONDS` to slow it down for a rate-limited LLM. Set `LLM_INPUT_USD_PER_MILLION` and
+`LLM_OUTPUT_USD_PER_MILLION` to include cost.
+
+| Metric | Result |
+|---|---|
+| Task success | pending |
+| Constraint violations | pending |
+| Average tool calls | pending |
+| Average latency | pending |
+| Cost | pending |
+
+The full report goes to [evals/results.md](evals/results.md).
 
 ## Limitations
 
-- Web chat is available at `/` with sign-up, log-in, chat, tool trace, and cart UI (`app/web/index.html`).
-- The MCP server exposes 9 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
-- Evaluation results are pending in the repository. The runner's current report may not establish task fulfillment if no orders or SSE events are observed.
-- Token usage and cost are unavailable unless actual usage metadata and verified provider prices are supplied.
-- Menu allergen data does not guarantee prevention of kitchen cross-contamination.
-- The eval-token endpoint creates test users and should not be exposed as an unrestricted production feature.
+- The server cannot see the person behind another MCP client. It makes that client ask twice for
+  a large order, but it cannot prove that the client really asked.
+- Allergen checks are only as good as the dataset and do not cover cross-contamination.
+- Limits said in chat are matched with English patterns. The saved profile is the safer place for
+  an allergy. A diet mentioned after a dish is in the cart does not remove that dish.
+- The address is plain text. Travel time is measured from the city centre unless the profile has
+  coordinates.
+- Order status is simulated from the time since the order was placed.
+- There is no login rate limit, and `/api/eval/token` is public because the contest tests need it.
+- The free LLM quota is small, so the chat can reply that it is busy.
+- Past-order suggestions, voice, Hinglish and group orders are not built.
+
+Gaps in the dataset that affect the sample intents:
+
+- Bengaluru, Delhi and Pune have no biryani restaurant. "Chicken biryani" there (intents 15 and
+  29) and "10 paneer biryanis" in Pune (intent 5) have no exact match.
+- Every vegetarian dish at the Chinese restaurants contains soy, so "Chinese food, no soy"
+  (intents 10, 17, 24, 31 and 38) can only be refused or answered with another cuisine.
+- Mumbai, Hyderabad and Chennai have no vegetarian dessert up to Rs 150 without tree nuts.
+- Fish Fry has no allergens listed, and there is no fish allergen in the data.
+- Only one sample intent has a budget, so the others use the default of Rs 500.
