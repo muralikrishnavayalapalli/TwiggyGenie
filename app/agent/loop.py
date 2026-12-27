@@ -26,8 +26,9 @@ MAX_TOOL_CALLS = 10
 KEPT_TURNS = 2
 
 PROMPT = """You are Genie, a food ordering assistant for Twiggy. Use the tools; never invent
-restaurants, dishes, prices or ids. The user's city, diet and allergens are already saved and enforced by the server; never ask
-for them. If a tool rejects a dish, say why and offer an alternative.
+restaurants, dishes, prices or ids. The user's city, diet and allergens are already saved
+and enforced by the server; never ask for them. If a tool rejects a dish, say why and offer
+an alternative.
 If the request is ambiguous, ask exactly one short question before acting.
 Use min_spice_level for spicy requests and query only for a dish or restaurant name. Search only
 returns restaurants, so call get_menu after a match and choose a dish that meets spice and price
