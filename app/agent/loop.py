@@ -19,6 +19,9 @@ Never claim budget or high-value approval unless the user explicitly approves th
 specific amount shown in the preview. Respect any spending limit stated by the user.
 When the user asks to modify the current cart, inspect it and use available tools to
 make the requested changes; if a required change cannot be made safely, explain that.
+If a requested dish is unsafe for the user's allergy or diet, explicitly name the unsafe
+dish and explain why it is unsafe. Then search for safe dishes without the unsafe dish
+query term and offer exactly one safe dish by name.
 """
 
 APPROVAL_WORDS = re.compile(
@@ -171,6 +174,66 @@ async def run_agent(user_text, history, token, llm=None, mcp_client=None):
                             "Do not place it.",
                         }
                         blocked = True
+                    else:
+                        result = await mcp_client.call_tool(name, arguments)
+                elif name == "add_to_cart":
+                    cart = await mcp_client.call_tool("view_cart", {})
+                    existing = next(
+                        (
+                            item
+                            for item in cart.get("items", [])
+                            if item.get("dish_id") == arguments.get("dish_id")
+                        ),
+                        None,
+                    )
+                    add_more = re.search(
+                        r"\b(more|another|extra|add more|increase)\b", user_text, re.I
+                    )
+                    if existing and not add_more:
+                        quantity = int(arguments.get("quantity", 1))
+                        result = await mcp_client.call_tool(
+                            "update_cart_item",
+                            {"dish_id": arguments["dish_id"], "quantity": quantity},
+                        )
+                        yield _event("update_cart_item", result)
+                        yield {"event": "cart", "data": result}
+                        preview_result = await mcp_client.call_tool("preview_order", {})
+                        yield _event("preview_order", preview_result)
+                        yield {"event": "preview", "data": preview_result}
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.get("id", ""),
+                                "name": "update_cart_item",
+                                "content": json.dumps(result, ensure_ascii=False),
+                            }
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.get("id", ""),
+                                "name": "preview_order",
+                                "content": json.dumps(preview_result, ensure_ascii=False),
+                            }
+                        )
+                        history.append(
+                            {
+                                "role": "assistant",
+                                "content": (
+                                    f"MCP tool result: update_cart_item "
+                                    f"{json.dumps(result, ensure_ascii=False)}"
+                                ),
+                            }
+                        )
+                        history.append(
+                            {
+                                "role": "assistant",
+                                "content": (
+                                    f"MCP tool result: preview_order "
+                                    f"{json.dumps(preview_result, ensure_ascii=False)}"
+                                ),
+                            }
+                        )
                     else:
                         result = await mcp_client.call_tool(name, arguments)
                 elif name == "preview_order":

@@ -10,7 +10,7 @@ from app.clock import current_time
 from app.db.models import User
 from app.db.session import SessionLocal
 from app.main import app
-from app.services.commerce import place_order
+from app.services.commerce import normalize_search_query, place_order
 
 NOW = datetime(2026, 12, 26, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 client = TestClient(app)
@@ -190,3 +190,8 @@ def test_budget_approval_required():
     assert client.post("/api/orders/preview", headers=headers, json={}).status_code == 409
     approved = client.post("/api/orders/preview", headers=headers, json={"approve_budget": True})
     assert approved.status_code == 200
+
+
+def test_search_query_removes_filler_words_and_normalizes_plural_dishes():
+    assert normalize_search_query("please get biryanis for lunch") == "biryani"
+    assert normalize_search_query("show me dishes for dinner") == "show me dish"

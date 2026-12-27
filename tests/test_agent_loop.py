@@ -2,7 +2,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from app.agent.loop import _clear_approval, run_agent
+from app.agent.loop import SYSTEM_PROMPT, _clear_approval, run_agent
 
 
 class FakeLLM:
@@ -21,7 +21,13 @@ class FakeMCP:
         self.calls = []
 
     async def list_tools(self):
-        names = ("view_cart", "preview_order", "place_order")
+        names = (
+            "view_cart",
+            "preview_order",
+            "place_order",
+            "add_to_cart",
+            "update_cart_item",
+        )
         return [SimpleNamespace(name=name, description=name, inputSchema={}) for name in names]
 
     async def call_tool(self, name, arguments):
@@ -116,3 +122,34 @@ def test_injected_tool_result_is_kept_as_untrusted_tool_context():
         for message in provider_messages
     )
     assert events[-1]["event"] == "done"
+
+
+def test_duplicate_add_sets_requested_quantity_and_previews_cart():
+    llm = FakeLLM(
+        [
+            tool_call("add_to_cart", {"dish_id": "D0001", "quantity": 2}),
+            {"content": "Updated cart quantity to two.", "tool_calls": []},
+        ]
+    )
+    cart = {
+        "items": [{"dish_id": "D0001", "name": "Dish", "quantity": 1}],
+        "total": 100,
+    }
+    mcp = FakeMCP(
+        {
+            "view_cart": cart,
+            "update_cart_item": {"items": cart["items"], "total": 200},
+            "preview_order": {"confirmation_id": "preview-1", "total": 200},
+        }
+    )
+    events = collect(run_agent("make it two", [], "token", llm, mcp))
+
+    assert ("update_cart_item", {"dish_id": "D0001", "quantity": 2}) in mcp.calls
+    assert ("preview_order", {}) in mcp.calls
+    assert any(event["event"] == "preview" for event in events)
+
+
+def test_prompt_requires_named_unsafe_dish_reason_and_one_safe_alternative():
+    assert "explicitly name the unsafe" in SYSTEM_PROMPT
+    assert "exactly one safe dish by name" in SYSTEM_PROMPT
+    assert "without the unsafe dish" in SYSTEM_PROMPT

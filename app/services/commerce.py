@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import re
 from datetime import time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -28,6 +29,29 @@ STAGES = (
     ("DELIVERED", 1800),
 )
 CONFIRMATION_TTL = timedelta(minutes=5)
+
+FILLER_WORDS = {
+    "lunch", "dinner", "breakfast", "meal", "light", "jain", "eggetarian",
+    "nonveg", "non", "get", "order", "please", "for", "office",
+}
+
+
+def normalize_search_query(query):
+    words = []
+    for word in re.findall(r"[a-z0-9]+", query.casefold()):
+        if word in FILLER_WORDS:
+            continue
+        if word.endswith("ies") and len(word) > 4:
+            word = word[:-3] + "y"
+        elif word.endswith("es") and word[:-2].endswith(("s", "x", "z", "ch", "sh")):
+            word = word[:-2]
+        elif word.endswith("oes") and len(word) > 4:
+            word = word[:-2]
+        elif word.endswith("s") and len(word) > 3:
+            word = word[:-1]
+        words.append(word)
+    return " ".join(words)
+
 
 
 def haversine_km(lat1, lng1, lat2, lng2):
@@ -174,6 +198,7 @@ def search_restaurants(
         statement = statement.where(Restaurant.cuisine.ilike(f"%{cuisine}%"))
     if min_rating is not None:
         statement = statement.where(Restaurant.rating >= min_rating)
+    query = normalize_search_query(query) if query else None
     if query:
         statement = statement.where(
             or_(
