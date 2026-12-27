@@ -31,8 +31,20 @@ STAGES = (
 CONFIRMATION_TTL = timedelta(minutes=5)
 
 FILLER_WORDS = {
-    "lunch", "dinner", "breakfast", "meal", "light", "jain", "eggetarian",
-    "nonveg", "non", "get", "order", "please", "for", "office",
+    "lunch",
+    "dinner",
+    "breakfast",
+    "meal",
+    "light",
+    "jain",
+    "eggetarian",
+    "nonveg",
+    "non",
+    "get",
+    "order",
+    "please",
+    "for",
+    "office",
 }
 
 
@@ -51,7 +63,6 @@ def normalize_search_query(query):
             word = word[:-1]
         words.append(word)
     return " ".join(words)
-
 
 
 def haversine_km(lat1, lng1, lat2, lng2):

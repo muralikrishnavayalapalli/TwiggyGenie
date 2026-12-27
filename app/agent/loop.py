@@ -35,9 +35,7 @@ BUDGET_PATTERN = re.compile(
 
 
 def _amount_in(text):
-    match = re.search(
-        r"(?:₹|rs\.?|\$)?\s*(\d{1,6})(?:\s*(?:rupees|rs\.?))?", text, re.I
-    )
+    match = re.search(r"(?:₹|rs\.?|\$)?\s*(\d{1,6})(?:\s*(?:rupees|rs\.?))?", text, re.I)
     return int(match.group(1)) if match else None
 
 

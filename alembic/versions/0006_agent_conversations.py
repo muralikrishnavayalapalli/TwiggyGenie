@@ -1,5 +1,5 @@
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0006_agent_conversations"
@@ -15,12 +15,14 @@ def upgrade():
         sa.Column("user_id", sa.String(length=36), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("messages", postgresql.JSONB(astext_type=sa.Text()), nullable=False,
-                  server_default=sa.text("'[]'::jsonb")),
+        sa.Column(
+            "messages",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
     )
-    op.create_index(
-        "ix_agent_conversations_user_id", "agent_conversations", ["user_id"]
-    )
+    op.create_index("ix_agent_conversations_user_id", "agent_conversations", ["user_id"])
 
 
 def downgrade():

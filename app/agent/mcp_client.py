@@ -37,6 +37,4 @@ class MCPAgentClient:
 
     @staticmethod
     def _text_result(result):
-        return "\n".join(
-            item.text for item in result.content if getattr(item, "text", None)
-        )
+        return "\n".join(item.text for item in result.content if getattr(item, "text", None))
