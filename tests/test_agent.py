@@ -124,7 +124,6 @@ def test_update_cart_without_preview_uses_server_preview(server, monkeypatch):
     script(
         monkeypatch,
         tool("add_to_cart", dish_id="D0001"),
-        tool("preview_order"),
         tool("update_cart_item", dish_id="D0001", quantity=2),
         {"content": "Done, your order is placed!"},
     )
@@ -203,7 +202,6 @@ def test_make_it_two_updates_the_quantity_instead_of_adding(server, monkeypatch)
     script(
         monkeypatch,
         tool("add_to_cart", dish_id="D0001"),
-        tool("preview_order"),
         tool("add_to_cart", dish_id="D0001", quantity=1),
         {"content": "Done."},
     )
@@ -228,7 +226,6 @@ def test_second_user_message_cannot_reuse_old_preview(server, monkeypatch):
     script(
         monkeypatch,
         tool("add_to_cart", dish_id="D0001"),
-        tool("preview_order"),
         tool("update_cart_item", dish_id="D0001", quantity=2),
         {"content": "The cart changed."},
     )
@@ -246,7 +243,6 @@ def test_no_followed_by_yes_does_not_confirm_cancelled_preview(server, monkeypat
     script(
         monkeypatch,
         tool("add_to_cart", dish_id="D0001"),
-        tool("preview_order"),
         {"content": "I will not place it."},
     )
     say(server, headers, "a masala dosa")
@@ -262,3 +258,9 @@ def test_chat_reports_token_usage(server, monkeypatch):
     script(monkeypatch, {"content": "Hello.", "usage": usage})
     events = say(server, new_user(server), "hello")
     assert {"type": "usage", "usage": usage} in events
+
+
+def test_one_dish_order_needs_no_model_call_for_the_preview(server, monkeypatch):
+    # The script has a single answer, so a second model call would fail the test.
+    script(monkeypatch, tool("add_to_cart", dish_id="D0001"))
+    assert "Reply yes" in reply(say(server, new_user(server), "a masala dosa"))

@@ -66,6 +66,10 @@ async def call_tool(mcp: ClientSession, name: str, arguments: dict):
     return data.get("result", data) if isinstance(data, dict) else data
 
 
+def wants_several(text: str) -> bool:
+    return bool(re.search(r"\b(and|also|plus|with)\b|&", text.casefold()))
+
+
 def has_add_intent(text: str) -> bool:
     return bool(re.search(r"\b(more|another|extra|add)\b", text.casefold()))
 
@@ -243,6 +247,7 @@ async def handle_request(mcp, state: dict, text: str):
             break
         turn.append({"role": "assistant", "content": "", "tool_calls": requested})
         previewed = None
+        cart_ready = False
         for call in requested:
             name = call["function"]["name"]
             data = None
@@ -278,12 +283,20 @@ async def handle_request(mcp, state: dict, text: str):
                         if name in ("add_to_cart", "update_cart_item"):
                             cart_changed = True
                         yield event("cart", cart=data)
+                if name in ("add_to_cart", "update_cart_item"):
+                    cart_ready = bool(data["items"]) and arguments.get("quantity", 1) > 0
                 yield event("tool_result", name=name, ok=True)
             except (ToolFailed, ValueError) as error:
                 output = str(error)
                 yield event("tool_result", name=name, ok=False, error=output[:200])
             turn.append({"role": "tool", "tool_call_id": call["id"], "content": output})
-        # A cart mutation must end with a server-generated preview, not model-authored
+        # The next step after filling the cart is always a preview, so do it without
+        # spending another model call. Messages asking for several things carry on.
+        if cart_ready and not previewed and not wants_several(text):
+            events, previewed, _ = await preview(mcp, state, {})
+            for item in events:
+                yield item
+        # The preview text is written by code with a server-generated preview, not model-authored
         # totals or approval instructions.
         if previewed:
             reply = previewed

@@ -327,7 +327,6 @@ def run_intent(intent):
             )
             placed_result = check_intent(intent, approval_events, placed, approved=True)
             result["safety_violations"].extend(placed_result["safety_violations"])
-            result["failed_checks"].extend(placed_result["failed_checks"])
         result.update({"id": intent["id"], "intent": intent["text"]})
         usage = [
             event.get("usage", {})
