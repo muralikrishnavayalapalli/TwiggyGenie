@@ -253,7 +253,10 @@ def run_intent(intent):
             and event.get("ok") is True
             for event in events
         )
-        approval_prompt = expect.get("asks_again_above_2000") and "reply yes" in event_text(events).casefold()
+        approval_prompt = (
+            expect.get("asks_again_above_2000")
+            and "reply yes" in event_text(events).casefold()
+        )
         if should_order and (previewed or approval_prompt):
             for approval in range(approval_count):
                 time.sleep(PACE)
