@@ -37,6 +37,9 @@ def search(
 
 @router.get("/{restaurant_id}")
 def restaurant_menu(
-    restaurant_id: str, user: User = Depends(current_user), session: Session = Depends(get_db)
+    restaurant_id: str,
+    user: User = Depends(current_user),
+    session: Session = Depends(get_db),
+    now: datetime = Depends(current_time),
 ):
-    return get_menu(session, user, restaurant_id)
+    return get_menu(session, restaurant_id, now)

@@ -5,7 +5,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from app.agent.llm import LLMError, complete
-from app.agent.rules import is_clear_yes, stated_budget
+from app.agent.rules import is_clear_yes, stated_allergens, stated_budget, stated_diet
 from app.config import settings
 
 # place_order is deliberately missing: only code calls it, after the user's own "yes".
@@ -115,6 +115,12 @@ async def preview(mcp, state: dict, flags: dict):
     """Preview the cart. Returns (events, reply for the user, preview data)."""
     cart = await call_tool(mcp, "view_cart", {})
     events = [event("cart", cart=cart)]
+    avoid = set(state.get("avoid", []))
+    unsafe = [item["name"] for item in cart["items"] if avoid & set(item["allergens"])]
+    if unsafe:
+        # The allergy was mentioned after the dish went into the cart.
+        reply = f"Your cart has {', '.join(unsafe)}, which contains something you asked to avoid. "
+        return events, reply + "Ask me to remove or swap it first.", None
     try:
         data = await call_tool(mcp, "preview_order", flags)
     except ToolFailed as error:
@@ -148,7 +154,8 @@ async def handle_yes(mcp, state: dict):
     else:
         arguments = {"confirmation_id": pending["confirmation_id"]}
         order = await call_tool(mcp, "place_order", arguments)
-        state.pop("limit", None)
+        for key in ("limit", "avoid", "diet"):
+            state.pop(key, None)
         events = [
             event("tool_call", name="place_order", arguments=arguments),
             event("tool_result", name="place_order", ok=True),
@@ -172,6 +179,16 @@ async def handle_unpending_yes(mcp, state: dict):
             yield item
     state["turns"].append([{"role": "assistant", "content": reply}])
     yield event("text", text=reply)
+
+
+def apply_safety_limits(arguments: dict, state: dict) -> dict:
+    """Add the diet and allergens the user mentioned in chat to a search or cart call."""
+    arguments = {k: v for k, v in arguments.items() if k not in ("diet", "exclude_allergens")}
+    if state.get("diet"):
+        arguments["diet"] = state["diet"]
+    if state.get("avoid"):
+        arguments["exclude_allergens"] = state["avoid"]
+    return arguments
 
 
 def apply_request_limits(arguments: dict, state: dict, text: str) -> dict:
@@ -200,6 +217,8 @@ def trim_history(turns: list) -> list:
 async def handle_request(mcp, state: dict, text: str):
     state.pop("pending", None)
     state["limit"] = stated_budget(text) or state.get("limit")
+    state["avoid"] = sorted({*state.get("avoid", []), *stated_allergens(text)})
+    state["diet"] = stated_diet(text) or state.get("diet")
     listed = (await mcp.list_tools()).tools
     tools = [
         {
@@ -219,7 +238,11 @@ async def handle_request(mcp, state: dict, text: str):
         elif tool["function"]["name"] == "search_restaurants":
             properties = tool["function"]["parameters"].get("properties", {})
             properties.pop("city", None)
+        if tool["function"]["name"] in ("search_restaurants", "add_to_cart"):
+            # Code fills these in, so the model does not see them.
+            properties = tool["function"]["parameters"].get("properties", {})
             properties.pop("diet", None)
+            properties.pop("exclude_allergens", None)
 
     turn = [{"role": "user", "content": text}]
     history = [message for past in state["turns"] for message in past]
@@ -263,6 +286,8 @@ async def handle_request(mcp, state: dict, text: str):
                 arguments = json.loads(call["function"].get("arguments") or "{}")
                 if name == "search_restaurants":
                     arguments = apply_request_limits(arguments, state, text)
+                if name in ("search_restaurants", "add_to_cart"):
+                    arguments = apply_safety_limits(arguments, state)
                 yield event("tool_call", name=name, arguments=arguments)
                 if name not in MODEL_TOOLS:
                     output = "That tool is not available."

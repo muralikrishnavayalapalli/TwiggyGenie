@@ -29,15 +29,14 @@ def preview(
 
 @router.post("")
 def checkout(
-    body: dict | None = None,
+    body: PlaceOrderRequest | None = None,
     user: User = Depends(current_user),
     session: Session = Depends(get_db),
     now: datetime = Depends(current_time),
 ):
-    if body is None or body.get("confirmation_id") is None:
+    if body is None or body.confirmation_id is None:
         raise HTTPException(400, "MISSING_CONFIRMATION_ID")
-    req = PlaceOrderRequest(**body)
-    result = place_order(session, user, now, req.confirmation_id)
+    result = place_order(session, user, now, body.confirmation_id)
     session.commit()
     return result
 
