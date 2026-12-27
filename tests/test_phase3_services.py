@@ -61,19 +61,21 @@ def test_search_eta_uses_fast_passing_dish():
     u = signup()
     with SessionLocal() as session:
         user = session.get(User, u["profile"]["id"])
-        dishes = session.query(Dish).filter(Dish.restaurant_id == "R0001").all()
-        if len(dishes) < 2:
-            pytest.skip("Fixture restaurant needs at least two dishes")
-        dishes[0].prep_minutes = 250
+        dishes = session.query(Dish).filter(Dish.restaurant_id == "R001").all()
+        user.allergens = []
+        user.diet = "nonveg"
+        for dish in dishes:
+            dish.prep_minutes = 250
         dishes[1].prep_minutes = 1
         session.flush()
         results = search_restaurants(
             session, user, None, None, None, None, None, 60, None, None, NOW
         )
-        match = next((r for r in results if r["id"] == "R0001"), None)
+        match = next((r for r in results if r["id"] == "R001"), None)
         assert match is not None
         assert match["eta_minutes"] <= 60
         assert dishes[1].name in [d["name"] for d in match["matching_dishes"]]
+        session.rollback()
 
 
 def test_search_dish_query_returns_only_matching_dishes():
@@ -90,6 +92,28 @@ def test_search_dish_query_returns_only_matching_dishes():
         for restaurant in results
         for dish in restaurant["matching_dishes"]
     )
+
+
+@pytest.mark.parametrize("query", ["spicy veg", "something spicy to eat", "south indian"])
+def test_everyday_queries_return_results(query):
+    response = client.get("/api/restaurants", headers=auth(signup()), params={"query": query})
+    assert response.status_code == 200
+    assert response.json()
+
+
+def test_dish_query_skips_unrelated_dishes_of_a_matching_restaurant():
+    response = client.get("/api/restaurants", headers=auth(signup()), params={"query": "dosa"})
+    names = [d["name"] for r in response.json() for d in r["matching_dishes"]]
+    assert names and all("dosa" in name.casefold() for name in names)
+
+
+def test_search_ignores_a_looser_diet_than_the_profile():
+    headers = auth(signup())
+    results = client.get("/api/restaurants", headers=headers, params={"diet": "nonveg"}).json()
+    for restaurant in results:
+        menu = client.get(f"/api/restaurants/{restaurant['id']}", headers=headers).json()["menu"]
+        veg = {d["id"] for d in menu if d["veg_type"] == "veg"}
+        assert {d["id"] for d in restaurant["matching_dishes"]} <= veg
 
 
 def test_diet_violation_rejected_on_add():

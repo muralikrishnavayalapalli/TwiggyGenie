@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.agent.loop import apply_request_limits, trim_history
 from app.agent.rules import is_clear_yes, stated_budget
 
 
@@ -148,8 +149,27 @@ def test_search_tool_omits_city_and_prompt_directs_profile_and_menu_selection(se
     monkeypatch.setattr("app.agent.loop.complete", fake)
     reply(say(server, headers, "find spicy food"))
     assert "city" not in captured["schema"]["properties"]
-    assert "city, diet and allergens are already saved" in captured["prompt"]
-    assert "never ask" in captured["prompt"]
-    assert "min_spice_level" in captured["prompt"]
-    assert "query only for a dish or restaurant name" in captured["prompt"]
-    assert "call get_menu" in captured["prompt"]
+    assert "diet" not in captured["schema"]["properties"]
+    assert "never ask for them" in captured["prompt"]
+    assert "matching_dishes" in captured["prompt"]
+
+
+def test_stated_limits_override_model_search_arguments():
+    arguments = apply_request_limits(
+        {"city": "Pune", "diet": "nonveg", "max_price": 900, "min_spice_level": 1},
+        {"limit": 300},
+        "something spicy under 300 in 30 minutes",
+    )
+    assert arguments == {"max_price": 300, "min_spice_level": 3, "max_eta_minutes": 30}
+
+
+def test_history_keeps_tool_messages_only_for_the_latest_turn():
+    turn = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c"}]},
+        {"role": "tool", "tool_call_id": "c", "content": "data"},
+        {"role": "assistant", "content": "done"},
+    ]
+    older, latest = trim_history([turn, turn])
+    assert [m["role"] for m in older] == ["user", "assistant"]
+    assert latest == turn

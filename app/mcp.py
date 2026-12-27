@@ -1,6 +1,7 @@
 """Official MCP SDK tools for Twiggy Genie commerce services."""
 
 import hashlib
+import logging
 from contextvars import ContextVar
 from typing import Literal
 
@@ -28,6 +29,7 @@ from app.services.commerce import place_order as place_order_service
 from app.services.commerce import preview_order as preview_order_service
 from app.services.commerce import search_restaurants as search_restaurants_service
 
+logger = logging.getLogger(__name__)
 bearer_token: ContextVar[str | None] = ContextVar("mcp_bearer_token", default=None)
 mcp = FastMCP(
     "Twiggy Genie",
@@ -153,6 +155,7 @@ def _run_service(operation):
             message = code.replace("_", " ").lower()
         raise ToolError(f'{{"code":"{code}","message":"{message}"}}') from None
     except Exception:
+        logger.exception("MCP tool failed")
         raise ToolError('{"code":"INTERNAL_ERROR","message":"Request failed"}') from None
 
 
@@ -167,9 +170,10 @@ def search_restaurants(
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
 ) -> list[RestaurantResult]:
-    """Search restaurants and matching dishes.
+    """Search restaurants in the user's saved city, with up to 3 matching dishes each.
 
-    Supports dietary, price, rating, ETA, and spice filters.
+    City, diet and allergens come from the profile. query is a dish, cuisine or restaurant
+    name. Use min_spice_level for spicy food.
     """
     return _run_service(
         lambda session, user, now: search_restaurants_service(

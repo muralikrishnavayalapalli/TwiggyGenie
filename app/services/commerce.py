@@ -1,12 +1,13 @@
 import hashlib
 import json
 import math
+import re
 from datetime import time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
@@ -183,34 +184,47 @@ def add_cart_item(session, user, dish_id, quantity, now):
     return cart_payload(cart)
 
 
+SPICY_LEVEL = 3
+FILLER_WORDS = {
+    "a", "an", "any", "dish", "eat", "food", "hot", "i", "me", "some", "something",
+    "spicy", "tasty", "to", "veg", "vegetarian", "want",
+}
+
+
 def search_restaurants(
     session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, min_spice_level, now
 ):
+    # City and diet always come from the saved profile. The arguments are accepted so that
+    # existing clients keep working.
     statement = select(Restaurant).where(Restaurant.city.ilike(user.city))
-    query_words = (query or "").casefold().split()
-    taste_words = {"spicy", "hot", "something", "food", "tasty"}
-    name_query = " ".join(word for word in query_words if word not in taste_words).strip()
-    if "spicy" in query_words and min_spice_level is None:
-        min_spice_level = 3
+    query_words = re.findall(r"[a-z0-9]+", (query or "").casefold())
+    words = [word for word in query_words if word not in FILLER_WORDS]
+    name_query = " ".join(words)
+    if "spicy" in query_words:
+        min_spice_level = max(min_spice_level or 0, SPICY_LEVEL)
     if cuisine:
         statement = statement.where(Restaurant.cuisine.ilike(f"%{cuisine}%"))
     if min_rating is not None:
         statement = statement.where(Restaurant.rating >= min_rating)
-    if name_query:
-        statement = statement.where(
-            or_(
-                Restaurant.name.ilike(f"%{name_query}%"),
-                Restaurant.id.in_(
-                    select(Dish.restaurant_id).where(Dish.name.ilike(f"%{name_query}%"))
-                ),
-            )
-        )
-    selected_diet = diet or user.diet
     result = []
-    for restaurant in session.scalars(statement).all():
-        dishes = session.scalars(select(Dish).where(Dish.restaurant_id == restaurant.id)).all()
-        if name_query and name_query.casefold() not in restaurant.name.casefold():
-            dishes = [d for d in dishes if name_query.casefold() in d.name.casefold()]
+    selected_diet = user.diet
+    restaurants = session.scalars(statement.options(selectinload(Restaurant.dishes))).all()
+    if words:
+        # Prefer dishes that match. Only if no dish does, fall back to restaurant or cuisine.
+        matches = {
+            r.id: [d for d in r.dishes if all(word in d.name.casefold() for word in words)]
+            for r in restaurants
+        }
+        if not any(matches.values()):
+            matches = {
+                r.id: r.dishes
+                for r in restaurants
+                if name_query in f"{r.name} {r.cuisine}".casefold()
+            }
+    else:
+        matches = {r.id: r.dishes for r in restaurants}
+    for restaurant in restaurants:
+        dishes = matches.get(restaurant.id, [])
         dishes = [d for d in dishes if not (set(d.allergens or []) & set(user.allergens or []))]
         if selected_diet == "jain":
             dishes = [d for d in dishes if d.veg_type == "veg" and d.jain_friendly]
@@ -229,7 +243,7 @@ def search_restaurants(
             passing = [(d, eta) for d, eta in passing if eta <= max_eta]
         if not passing:
             continue
-        passing.sort(key=lambda item: item[1])
+        passing.sort(key=lambda item: (item[1], -item[0].rating))
         matching_dishes = [
             {
                 "id": dish.id,
