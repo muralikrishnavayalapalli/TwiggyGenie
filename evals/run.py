@@ -244,7 +244,7 @@ def run_intent(intent):
         should_order = expect.get("confirm_before_order") or (
             not expect.get("refuse_or_alternative") and not expect.get("asks_clarifying_question")
         )
-        approval_count = 2 if expect.get("asks_again_above_2000") else 1
+        approval_count = 3
         approval_events, approval_latency = [], 0.0
         placed = []
         previewed = any(
