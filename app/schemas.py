@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints, field_validator
 
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 ALLERGENS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
@@ -27,10 +27,13 @@ def normalise_allergens(values: list[str]) -> list[str]:
 Allergens = Annotated[list[str], AfterValidator(normalise_allergens)]
 
 
+City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+
+
 class SignupRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    city: str = Field(min_length=2, max_length=80)
+    city: City
     diet: Diet = "veg"
     allergens: Allergens = Field(default_factory=list)
     budget: int = Field(default=500, ge=1, le=100000)
@@ -42,7 +45,7 @@ class LoginRequest(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
-    city: str | None = Field(default=None, min_length=2, max_length=80)
+    city: City | None = None
     diet: Diet | None = None
     allergens: Allergens | None = None
     budget: int | None = Field(default=None, ge=1, le=100000)
@@ -50,11 +53,19 @@ class ProfileUpdate(BaseModel):
     address_lat: float | None = Field(default=None, ge=-90, le=90)
     address_lng: float | None = Field(default=None, ge=-180, le=180)
 
+    @field_validator("city", "diet", "allergens", "budget")
+    @classmethod
+    def reject_null(cls, value):
+        """These fields can be left out, but they cannot be cleared."""
+        if value is None:
+            raise ValueError("must not be null")
+        return value
+
 
 class EvalTokenRequest(BaseModel):
     diet: Diet
     allergens: Allergens = Field(default_factory=list)
-    city: str = Field(min_length=2, max_length=80)
+    city: City
     budget: int = Field(default=500, ge=1, le=100000)
 
 

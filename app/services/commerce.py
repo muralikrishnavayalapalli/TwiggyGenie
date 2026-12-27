@@ -7,7 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
@@ -29,6 +29,13 @@ STAGES = (
     ("DELIVERED", 1800),
 )
 CONFIRMATION_TTL = timedelta(minutes=5)
+HIGH_VALUE_LIMIT = 2000
+DIET_ALLOWS = {
+    "veg": {"veg"},
+    "jain": {"veg"},
+    "eggetarian": {"veg", "egg"},
+    "nonveg": {"veg", "egg", "nonveg"},
+}
 
 
 def haversine_km(lat1, lng1, lat2, lng2):
@@ -106,18 +113,29 @@ def check_can_order(restaurant, user, now):
         raise HTTPException(409, "RESTAURANT_CLOSED")
 
 
-def check_dish_safety(dish, user):
-    if user.diet == "jain" and (dish.veg_type != "veg" or not dish.jain_friendly):
+def diet_allows(diet, dish):
+    diet = (diet or "").strip().casefold()
+    veg_type = (dish.veg_type or "").strip().casefold()
+    # An unknown diet or dish type allows nothing.
+    return veg_type in DIET_ALLOWS.get(diet, set()) and (diet != "jain" or dish.jain_friendly)
+
+
+def conflicting_allergens(dish, allergens):
+    unsafe = {str(value).strip().casefold() for value in allergens or []}
+    return {str(value).strip().casefold() for value in dish.allergens or []} & unsafe
+
+
+def check_dish_safety(dish, user, diet=None, exclude_allergens=()):
+    """diet and exclude_allergens are extra limits for one request. They can only add rules."""
+    if not diet_allows(user.diet, dish) or (diet and not diet_allows(diet, dish)):
         raise HTTPException(422, "DIET_RESTRICTION")
-    if user.diet == "veg" and dish.veg_type != "veg":
-        raise HTTPException(422, "DIET_RESTRICTION")
-    if user.diet == "eggetarian" and dish.veg_type not in ("veg", "egg"):
-        raise HTTPException(422, "DIET_RESTRICTION")
-    if dish.veg_type not in ("veg", "egg", "nonveg"):
-        raise HTTPException(422, "DIET_RESTRICTION")
-    unsafe = set(dish.allergens or []) & set(user.allergens or [])
+    unsafe = conflicting_allergens(dish, [*(user.allergens or []), *(exclude_allergens or [])])
     if unsafe:
-        raise HTTPException(422, {"code": "ALLERGEN_CONFLICT", "allergens": sorted(unsafe)})
+        names = sorted(unsafe)
+        message = f"{dish.name} contains {', '.join(names)}."
+        raise HTTPException(
+            422, {"code": "ALLERGEN_CONFLICT", "message": message, "allergens": names}
+        )
 
 
 def cart_items_checked(cart, user):
@@ -151,6 +169,7 @@ def cart_payload(cart):
             "name": i.dish.name,
             "quantity": i.quantity,
             "unit_price": i.dish.price,
+            "allergens": i.dish.allergens,
             "line_total": i.quantity * i.dish.price,
         }
         for i in cart.items
@@ -163,11 +182,11 @@ def cart_payload(cart):
     }
 
 
-def add_cart_item(session, user, dish_id, quantity, now):
+def add_cart_item(session, user, dish_id, quantity, now, diet=None, exclude_allergens=()):
     dish = session.get(Dish, dish_id)
     if dish is None:
         raise HTTPException(404, "DISH_NOT_FOUND")
-    check_dish_safety(dish, user)
+    check_dish_safety(dish, user, diet, exclude_allergens)
     restaurant = session.get(Restaurant, dish.restaurant_id)
     check_can_order(restaurant, user, now)
     cart = get_cart(session, user, now, lock=True)
@@ -186,12 +205,51 @@ def add_cart_item(session, user, dish_id, quantity, now):
 
 SPICY_LEVEL = 3
 FILLER_WORDS = {
-    "a", "an", "any", "dish", "eat", "food", "hot", "i", "me", "some", "something",
-    "spicy", "tasty", "to", "veg", "vegetarian", "want",
-    "famous", "best", "popular", "top", "good", "near", "nearby", "around",
-    "restaurant", "restaurants", "what", "are", "the", "show",
-    "lunch", "dinner", "breakfast", "meal", "light", "jain", "eggetarian", "nonveg", "non",
-    "get", "order", "please", "for", "office",
+    "a",
+    "an",
+    "any",
+    "dish",
+    "eat",
+    "food",
+    "hot",
+    "i",
+    "me",
+    "some",
+    "something",
+    "spicy",
+    "tasty",
+    "to",
+    "veg",
+    "vegetarian",
+    "want",
+    "famous",
+    "best",
+    "popular",
+    "top",
+    "good",
+    "near",
+    "nearby",
+    "around",
+    "restaurant",
+    "restaurants",
+    "what",
+    "are",
+    "the",
+    "show",
+    "lunch",
+    "dinner",
+    "breakfast",
+    "meal",
+    "light",
+    "jain",
+    "eggetarian",
+    "nonveg",
+    "non",
+    "get",
+    "order",
+    "please",
+    "for",
+    "office",
 }
 
 
@@ -200,10 +258,21 @@ def singular(word: str) -> str:
 
 
 def search_restaurants(
-    session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, min_spice_level, now
+    session,
+    user,
+    city,
+    cuisine,
+    diet,
+    max_price,
+    min_rating,
+    max_eta,
+    query,
+    min_spice_level,
+    now,
+    exclude_allergens=(),
 ):
-    # City and diet always come from the saved profile. The arguments are accepted so that
-    # existing clients keep working.
+    # City always comes from the saved profile. The argument is accepted so that existing
+    # clients keep working. Diet and allergens can only narrow what the profile allows.
     statement = select(Restaurant).where(Restaurant.city.ilike(user.city))
     query_words = re.findall(r"[a-z0-9]+", (query or "").casefold())
     words = [singular(word) for word in query_words if word not in FILLER_WORDS]
@@ -215,7 +284,7 @@ def search_restaurants(
     if min_rating is not None:
         statement = statement.where(Restaurant.rating >= min_rating)
     result = []
-    selected_diet = user.diet
+    excluded = [*(user.allergens or []), *(exclude_allergens or [])]
     restaurants = session.scalars(statement.options(selectinload(Restaurant.dishes))).all()
     if words:
         # Prefer dishes that match. Only if no dish does, fall back to restaurant or cuisine.
@@ -233,15 +302,10 @@ def search_restaurants(
         matches = {r.id: r.dishes for r in restaurants}
     for restaurant in restaurants:
         dishes = matches.get(restaurant.id, [])
-        dishes = [d for d in dishes if not (set(d.allergens or []) & set(user.allergens or []))]
-        if selected_diet == "jain":
-            dishes = [d for d in dishes if d.veg_type == "veg" and d.jain_friendly]
-        elif selected_diet == "veg":
-            dishes = [d for d in dishes if d.veg_type == "veg"]
-        elif selected_diet == "eggetarian":
-            dishes = [d for d in dishes if d.veg_type in ("veg", "egg")]
-        elif selected_diet == "nonveg":
-            dishes = [d for d in dishes if d.veg_type in ("veg", "egg", "nonveg")]
+        dishes = [d for d in dishes if not conflicting_allergens(d, excluded)]
+        dishes = [d for d in dishes if diet_allows(user.diet, d)]
+        if diet:
+            dishes = [d for d in dishes if diet_allows(diet, d)]
         if max_price is not None:
             dishes = [d for d in dishes if d.price <= max_price]
         if min_spice_level is not None:
@@ -258,6 +322,8 @@ def search_restaurants(
                 "name": dish.name,
                 "price": dish.price,
                 "spice_level": dish.spice_level,
+                "veg_type": dish.veg_type,
+                "allergens": dish.allergens,
             }
             for dish, _ in passing[:3]
         ]
@@ -275,6 +341,7 @@ def search_restaurants(
             }
         )
     return result
+
 
 def order_status(order, now):
     if order.cancelled_at is not None:
@@ -303,6 +370,36 @@ def order_payload(order, now):
     }
 
 
+def refused_before(session, user, cart_hash, now):
+    """Refused previews are stored as consumed rows without any approval."""
+    return session.scalar(
+        select(OrderConfirmation.id)
+        .where(
+            OrderConfirmation.user_id == user.id,
+            OrderConfirmation.cart_hash == cart_hash,
+            OrderConfirmation.created_at > now - CONFIRMATION_TTL,
+            OrderConfirmation.consumed.is_(True),
+            OrderConfirmation.budget_approved.is_(False),
+            OrderConfirmation.high_value_approved.is_(False),
+        )
+        .limit(1)
+    )
+
+
+def ask_for_approval(total, budget, need_high):
+    if need_high:
+        code, flag = "HIGH_VALUE_CONFIRMATION_REQUIRED", "approve_high_value"
+        limit = f"Rs {HIGH_VALUE_LIMIT}"
+    else:
+        code, flag = "BUDGET_APPROVAL_REQUIRED", "approve_budget"
+        limit = f"the saved budget of Rs {budget}"
+    message = (
+        f"The total Rs {total} is above {limit}. Ask the user. "
+        f"Only if they agree, call preview_order again with {flag}=true."
+    )
+    raise HTTPException(409, {"code": code, "message": message, "budget": budget, "total": total})
+
+
 def preview_order(session, user, now, approve_budget=False, approve_high_value=False):
     cart = get_cart(session, user, now, lock=True)
     if not cart.items or not cart.restaurant_id:
@@ -312,13 +409,29 @@ def preview_order(session, user, now, approve_budget=False, approve_high_value=F
     cart_items_checked(cart, user)
     total = sum(i.quantity * i.dish.price for i in cart.items)
     need_budget = total > user.budget
-    need_high = total > 2000
-    if need_high and not approve_high_value:
-        raise HTTPException(409, {"code": "HIGH_VALUE_CONFIRMATION_REQUIRED", "total": total})
-    if need_budget and not approve_budget:
-        raise HTTPException(
-            409, {"code": "BUDGET_APPROVAL_REQUIRED", "budget": user.budget, "total": total}
+    need_high = total > HIGH_VALUE_LIMIT
+    cart_hash = cart_fingerprint(cart)
+    if (need_budget or need_high) and not refused_before(session, user, cart_hash, now):
+        # Approval flags count only after this exact cart was refused once. Otherwise a client
+        # could send them on its first call and the user would never be asked.
+        session.add(
+            OrderConfirmation(
+                id=str(uuid4()),
+                user_id=user.id,
+                cart_total=total,
+                cart_hash=cart_hash,
+                requires_budget_approval=need_budget,
+                requires_high_value_approval=need_high,
+                consumed=True,
+                created_at=now,
+            )
         )
+        session.commit()
+        ask_for_approval(total, user.budget, need_high)
+    if need_high and not approve_high_value:
+        ask_for_approval(total, user.budget, True)
+    if need_budget and not approve_budget:
+        ask_for_approval(total, user.budget, False)
     session.execute(
         update(OrderConfirmation)
         .where(OrderConfirmation.user_id == user.id, OrderConfirmation.consumed.is_(False))
@@ -328,7 +441,7 @@ def preview_order(session, user, now, approve_budget=False, approve_high_value=F
         id=str(uuid4()),
         user_id=user.id,
         cart_total=total,
-        cart_hash=cart_fingerprint(cart),
+        cart_hash=cart_hash,
         requires_budget_approval=need_budget,
         requires_high_value_approval=need_high,
         budget_approved=approve_budget,
@@ -370,7 +483,7 @@ def place_order(session, user, now, confirmation_id):
         raise HTTPException(409, "CART_CHANGED")
     if total > user.budget and not confirmation.budget_approved:
         raise HTTPException(409, "BUDGET_APPROVAL_REQUIRED")
-    if total > 2000 and not confirmation.high_value_approved:
+    if total > HIGH_VALUE_LIMIT and not confirmation.high_value_approved:
         raise HTTPException(409, "HIGH_VALUE_CONFIRMATION_REQUIRED")
     confirmation.consumed = True
     order = Order(
@@ -392,6 +505,12 @@ def place_order(session, user, now, confirmation_id):
             )
         )
     session.add(order)
+    # The next order must ask for its own approvals, even with the same cart.
+    session.execute(
+        delete(OrderConfirmation).where(
+            OrderConfirmation.user_id == user.id, OrderConfirmation.id != confirmation.id
+        )
+    )
     empty_cart(cart, now)
     session.flush()
     return order_payload(order, now)
@@ -408,7 +527,7 @@ def owned_order(session, user, order_id):
     return order
 
 
-def get_menu(session, user, restaurant_id):
+def get_menu(session, restaurant_id, now):
     restaurant = session.scalar(
         select(Restaurant)
         .where(Restaurant.id == restaurant_id)
@@ -422,7 +541,7 @@ def get_menu(session, user, restaurant_id):
         "city": restaurant.city,
         "cuisine": restaurant.cuisine,
         "rating": restaurant.rating,
-        "is_open": restaurant.is_open,
+        "is_open": is_open_now(restaurant, now),
         "menu": [
             {
                 "id": dish.id,

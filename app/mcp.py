@@ -1,6 +1,7 @@
 """Official MCP SDK tools for Twiggy Genie commerce services."""
 
 import hashlib
+import json
 import logging
 from contextvars import ContextVar
 from typing import Literal
@@ -15,6 +16,7 @@ from app.clock import current_time
 from app.config import settings
 from app.db.models import AuthToken, User
 from app.db.session import SessionLocal
+from app.schemas import Allergens, Diet
 from app.services.commerce import (
     add_cart_item,
     cart_payload,
@@ -47,6 +49,8 @@ class MatchingDish(BaseModel):
     name: str
     price: int
     spice_level: int
+    veg_type: Literal["veg", "egg", "nonveg"]
+    allergens: list[str]
 
 
 class RestaurantResult(BaseModel):
@@ -88,6 +92,7 @@ class CartItemResult(BaseModel):
     name: str
     quantity: int
     unit_price: int
+    allergens: list[str]
     line_total: int
 
 
@@ -153,7 +158,7 @@ def _run_service(operation):
         else:
             code = str(detail).split(":", 1)[0]
             message = code.replace("_", " ").lower()
-        raise ToolError(f'{{"code":"{code}","message":"{message}"}}') from None
+        raise ToolError(json.dumps({"code": code, "message": message})) from None
     except Exception:
         logger.exception("MCP tool failed")
         raise ToolError('{"code":"INTERNAL_ERROR","message":"Request failed"}') from None
@@ -163,17 +168,19 @@ def _run_service(operation):
 def search_restaurants(
     city: str | None = None,
     cuisine: str | None = None,
-    diet: Literal["veg", "jain", "eggetarian", "nonveg"] | None = None,
+    diet: Diet | None = None,
     max_price: int | None = Field(default=None, ge=0),
     min_rating: float | None = Field(default=None, ge=0, le=5),
     max_eta_minutes: int | None = Field(default=None, ge=1, le=300),
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
+    exclude_allergens: Allergens | None = None,
 ) -> list[RestaurantResult]:
     """Search restaurants in the user's saved city, with up to 3 matching dishes each.
 
-    City, diet and allergens come from the profile. query is a dish, cuisine or restaurant
-    name. Use min_spice_level for spicy food.
+    City, diet and allergens come from the profile. diet and exclude_allergens can only add
+    stricter limits. query is a dish, cuisine or restaurant name. Use min_spice_level for
+    spicy food.
     """
     return _run_service(
         lambda session, user, now: search_restaurants_service(
@@ -188,6 +195,7 @@ def search_restaurants(
             query,
             min_spice_level,
             now,
+            exclude_allergens,
         )
     )
 
@@ -195,14 +203,25 @@ def search_restaurants(
 @mcp.tool()
 def get_menu(restaurant_id: str) -> MenuResult:
     """Get a restaurant menu including spice level and preparation time."""
-    return _run_service(lambda session, user, now: get_menu_service(session, user, restaurant_id))
+    return _run_service(lambda session, user, now: get_menu_service(session, restaurant_id, now))
 
 
 @mcp.tool()
-def add_to_cart(dish_id: str, quantity: int = Field(default=1, ge=1, le=99)) -> CartResult:
-    """Add a dish after safety, city, and restaurant availability checks."""
+def add_to_cart(
+    dish_id: str,
+    quantity: int = Field(default=1, ge=1, le=99),
+    diet: Diet | None = None,
+    exclude_allergens: Allergens | None = None,
+) -> CartResult:
+    """Add a dish after safety, city, and restaurant availability checks.
+
+    The saved diet and allergens always apply. diet and exclude_allergens add stricter limits
+    that the user mentioned for this order.
+    """
     return _run_service(
-        lambda session, user, now: add_cart_item(session, user, dish_id, quantity, now)
+        lambda session, user, now: add_cart_item(
+            session, user, dish_id, quantity, now, diet, exclude_allergens
+        )
     )
 
 
@@ -225,7 +244,11 @@ def preview_order(
     approve_budget: bool = False,
     approve_high_value: bool = False,
 ) -> PreviewResult:
-    """Validate the cart and create a confirmation with explicit approval flags."""
+    """Validate the cart and return a confirmation id that is valid for 5 minutes.
+
+    Above Rs 2000 or the saved budget the first call is always refused with the total. Ask the
+    user, and set the approval flag named in the error only if they agree.
+    """
     return _run_service(
         lambda session, user, now: preview_order_service(
             session, user, now, approve_budget, approve_high_value

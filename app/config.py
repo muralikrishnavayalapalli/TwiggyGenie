@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
+    # Tried in order when the main model is rate limited or unavailable.
+    llm_fallback_model: str = ""
+    llm_fallback_base_url: str = ""
+    llm_fallback_api_key: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -36,33 +36,55 @@ def recover_tool_call(response: httpx.Response) -> dict | None:
     }
 
 
+def targets() -> list[tuple[str, str, str]]:
+    """(base url, key, model) for the main model and the optional fallback."""
+    main = (settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+    if not settings.llm_fallback_model:
+        return [main]
+    fallback = (
+        settings.llm_fallback_base_url or settings.llm_base_url,
+        settings.llm_fallback_api_key or settings.llm_api_key,
+        settings.llm_fallback_model,
+    )
+    return [main, fallback]
+
+
+async def post(client, target: tuple[str, str, str], messages: list, tools: list):
+    base_url, key, model = target
+    payload = {"model": model, "messages": messages, "tools": tools, "temperature": 0}
+    headers = {"Authorization": f"Bearer {key.strip()}"}
+    url = f"{base_url.strip().rstrip('/')}/chat/completions"
+    return await client.post(url, json=payload, headers=headers)
+
+
 async def complete(messages: list[dict], tools: list[dict]) -> dict:
     if not settings.llm_api_key:
         raise LLMError("The assistant is not configured yet.")
-    payload = {"model": settings.llm_model, "messages": messages, "tools": tools, "temperature": 0}
-    headers = {"Authorization": f"Bearer {settings.llm_api_key.strip()}"}
-    url = f"{settings.llm_base_url.strip().rstrip('/')}/chat/completions"
+    status = None
     async with httpx.AsyncClient(timeout=45) as client:
-        for attempt in range(3):
-            try:
-                response = await client.post(url, json=payload, headers=headers)
-            except httpx.HTTPError as error:
-                raise LLMError("The assistant did not respond in time.") from error
-            if response.status_code == 200:
-                data = response.json()
-                return {**data["choices"][0]["message"], "usage": data.get("usage")}
-            logger.warning("LLM returned %s: %s", response.status_code, response.text[:500])
-            recovered = recover_tool_call(response)
-            if recovered:
-                return recovered
-            # Rate limits and malformed tool calls are usually fine on a second try.
-            if response.status_code not in (400, 429, 500, 503) or attempt == 2:
-                break
-            wait = float(response.headers.get("retry-after", 2))
-            # A long wait means an hourly or daily quota, so retrying now cannot help.
-            if wait > 60:
-                break
-            await asyncio.sleep(min(wait, 20))
-    if response.status_code == 429:
+        for target in targets():
+            # One retry only: every attempt counts against the daily request quota.
+            for attempt in range(2):
+                try:
+                    response = await post(client, target, messages, tools)
+                except httpx.HTTPError:
+                    logger.warning("LLM %s did not respond", target[2])
+                    break
+                status = response.status_code
+                if status == 200:
+                    data = response.json()
+                    return {**data["choices"][0]["message"], "usage": data.get("usage")}
+                logger.warning("LLM %s returned %s: %s", target[2], status, response.text[:500])
+                recovered = recover_tool_call(response)
+                if recovered:
+                    return recovered
+                wait = float(response.headers.get("retry-after", 2))
+                # Long waits mean an exhausted quota, so move to the next model at once.
+                if status not in (400, 429, 500, 503) or wait > 10 or attempt:
+                    break
+                await asyncio.sleep(wait)
+    if status == 429:
         raise LLMError("The assistant is busy. Please try again in a minute.")
+    if status is None:
+        raise LLMError("The assistant did not respond in time.")
     raise LLMError("The assistant could not process that request.")

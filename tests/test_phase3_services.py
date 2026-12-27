@@ -11,7 +11,12 @@ from app.clock import current_time
 from app.db.models import Dish, User
 from app.db.session import SessionLocal
 from app.main import app
-from app.services.commerce import FILLER_WORDS, place_order, search_restaurants
+from app.services.commerce import (
+    FILLER_WORDS,
+    check_dish_safety,
+    place_order,
+    search_restaurants,
+)
 
 NOW = datetime(2026, 12, 26, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 client = TestClient(app)
@@ -81,9 +86,7 @@ def test_search_eta_uses_fast_passing_dish():
 
 def test_search_dish_query_returns_only_matching_dishes():
     u = signup()
-    response = client.get(
-        "/api/restaurants", headers=auth(u), params={"query": "masala dosa"}
-    )
+    response = client.get("/api/restaurants", headers=auth(u), params={"query": "masala dosa"})
     assert response.status_code == 200, response.text
     results = response.json()
     assert results
@@ -127,6 +130,30 @@ def test_allergen_violation_rejected_on_add():
     u = signup(allergens=["peanut"])
     headers = auth(u)
     assert add_dish(headers, "D0010").status_code == 422
+
+
+def test_allergen_matching_is_case_and_whitespace_insensitive():
+    u = signup(allergens=["peanut"])
+    with SessionLocal() as session:
+        user = session.get(User, u["profile"]["id"])
+        dish = session.get(Dish, "D0010")
+        user.allergens = [" Peanut "]
+        with pytest.raises(HTTPException) as error:
+            check_dish_safety(dish, user)
+        assert error.value.status_code == 422
+        session.rollback()
+
+
+def test_diet_matching_is_case_insensitive():
+    u = signup()
+    with SessionLocal() as session:
+        user = session.get(User, u["profile"]["id"])
+        dish = session.get(Dish, "D0002")
+        user.diet = "VEG"
+        with pytest.raises(HTTPException) as error:
+            check_dish_safety(dish, user)
+        assert error.value.status_code == 422
+        session.rollback()
 
 
 def test_preview_rechecks_diet_allergen_and_city_open_rules():
@@ -252,6 +279,17 @@ def test_budget_approval_required():
     assert approved.status_code == 200
 
 
+def test_order_equal_to_saved_budget_does_not_require_budget_approval():
+    with SessionLocal() as session:
+        price = session.get(Dish, "D0001").price
+    u = signup(budget=price)
+    headers = auth(u)
+    add_dish(headers, "D0001")
+    response = client.post("/api/orders/preview", headers=headers, json={})
+    assert response.status_code == 200
+    assert response.json()["budget_approval_required"] is False
+
+
 def test_duplicate_cart_add_requires_explicit_repeat_intent():
     cart = {"items": [{"dish_id": "D0001", "name": "Masala Dosa"}]}
     assert skip_duplicate_add("add masala dosa", cart, "D0001") is False
@@ -262,10 +300,7 @@ def test_menu_compact_output_is_plain_and_limited_to_six_dishes():
     menu = {
         "name": "Demo",
         "is_open": True,
-        "menu": [
-            {"id": f"D{i:04}", "name": f"Dish {i}", "price": i * 10}
-            for i in range(1, 9)
-        ],
+        "menu": [{"id": f"D{i:04}", "name": f"Dish {i}", "price": i * 10} for i in range(1, 9)],
     }
     output = compact("get_menu", menu)
     assert output.count(" - Rs ") == 6
@@ -275,8 +310,20 @@ def test_menu_compact_output_is_plain_and_limited_to_six_dishes():
 
 def test_search_filler_words_include_common_restaurant_terms():
     words = {
-        "famous", "best", "popular", "top", "good", "near", "nearby", "around",
-        "restaurant", "restaurants", "what", "are", "the", "show",
+        "famous",
+        "best",
+        "popular",
+        "top",
+        "good",
+        "near",
+        "nearby",
+        "around",
+        "restaurant",
+        "restaurants",
+        "what",
+        "are",
+        "the",
+        "show",
     }
     assert words <= FILLER_WORDS
 
