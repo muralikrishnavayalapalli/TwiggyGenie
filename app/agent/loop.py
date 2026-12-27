@@ -165,7 +165,12 @@ async def handle_request(mcp, state: dict, text: str):
         answer = await complete([{"role": "system", "content": system}, *history, *turn], tools)
         requested = answer.get("tool_calls") or []
         if not requested:
-            reply = answer.get("content") or "Could you say that another way?"
+            if cart_changed:
+                events, reply, _ = await preview(mcp, state, {})
+                for item in events:
+                    yield item
+            else:
+                reply = answer.get("content") or "Could you say that another way?"
             break
         calls += len(requested)
         if calls > MAX_TOOL_CALLS:
