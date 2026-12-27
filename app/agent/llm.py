@@ -1,8 +1,11 @@
 import asyncio
+import logging
 
 import httpx
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class LLMError(Exception):
@@ -22,11 +25,16 @@ async def complete(messages: list[dict], tools: list[dict]) -> dict:
             except httpx.HTTPError as error:
                 raise LLMError("The assistant did not respond in time.") from error
             if response.status_code == 200:
-                return response.json()["choices"][0]["message"]
+                data = response.json()
+                return {**data["choices"][0]["message"], "usage": data.get("usage")}
+            logger.warning("LLM returned %s: %s", response.status_code, response.text[:500])
             # Rate limits and malformed tool calls are usually fine on a second try.
             if response.status_code not in (400, 429, 500, 503) or attempt == 2:
                 break
             wait = float(response.headers.get("retry-after", 2))
+            # A long wait means an hourly or daily quota, so retrying now cannot help.
+            if wait > 60:
+                break
             await asyncio.sleep(min(wait, 20))
     if response.status_code == 429:
         raise LLMError("The assistant is busy. Please try again in a minute.")

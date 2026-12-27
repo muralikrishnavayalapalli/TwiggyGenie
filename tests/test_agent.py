@@ -193,3 +193,10 @@ def test_make_it_two_updates_the_quantity_instead_of_adding(server, monkeypatch)
 
 def test_prompt_asks_to_name_allergy_conflicts():
     assert "name the conflict" in PROMPT
+
+
+def test_chat_reports_token_usage(server, monkeypatch):
+    usage = {"prompt_tokens": 10, "completion_tokens": 2}
+    script(monkeypatch, {"content": "Hello.", "usage": usage})
+    events = say(server, new_user(server), "hello")
+    assert {"type": "usage", "usage": usage} in events

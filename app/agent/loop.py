@@ -86,7 +86,7 @@ def requested_quantity(text: str, fallback: int) -> int:
 def compact(name: str, data) -> str:
     """Shrink large results so a turn fits within free-tier token limits."""
     if name == "search_restaurants":
-        rows = sorted(data, key=lambda r: (not r["is_open"], -r["rating"]))[:8]
+        rows = sorted(data, key=lambda r: (not r["is_open"], -r["rating"]))[:4]
         return json.dumps(rows, separators=(",", ":"))
     if name == "get_menu":
         lines = [
@@ -219,6 +219,8 @@ async def handle_request(mcp, state: dict, text: str):
         if state.get("limit"):
             system += f"\nThe user's spending limit for this order is Rs {state['limit']}."
         answer = await complete([{"role": "system", "content": system}, *history, *turn], tools)
+        if answer.get("usage"):
+            yield event("usage", usage=answer["usage"])
         requested = answer.get("tool_calls") or []
         if not requested and not answer.get("content") and not cart_changed and not retried:
             retried = True

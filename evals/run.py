@@ -368,7 +368,20 @@ def run_multiturn():
     }
 
 
-def write_report(results, multi):
+def rate_limited(result):
+    return any("busy" in m or "usage limit" in m for m in result.get("messages", []))
+
+
+def with_retry(run):
+    """Retry once after a minute, so a per-minute limit is not scored as an agent failure."""
+    result = run()
+    if rate_limited(result):
+        time.sleep(65)
+        result = run()
+    return result
+
+
+def write_report(results, multi, not_run=0):
     completed = [result for result in results if result.get("latency") is not None]
     input_tokens = sum(result.get("input_tokens", 0) for result in results)
     output_tokens = sum(result.get("output_tokens", 0) for result in results)
@@ -387,10 +400,11 @@ def write_report(results, multi):
         "",
         f"- Target: {BASE_URL or 'not configured'}",
         f"- Dataset intents attempted: {len(results)}",
+        f"- Not run because of the LLM provider's rate limit: {not_run}",
         f"- Task success: {sum(result['success'] for result in results)}/{len(results)}",
         f"- Failed checks: {failed_checks}",
         f"- Safety violations: {safety_violations}",
-        f"- Average tool calls: {mean(result['tool_calls'] for result in results):.2f}",
+        f"- Average tool calls: {mean([r['tool_calls'] for r in results] or [0]):.2f}",
         (
             f"- Average latency: {mean(result['latency'] for result in completed):.2f}s"
             if completed else "- Average latency: unavailable"
@@ -451,23 +465,26 @@ def main():
     try:
         for number, intent in enumerate(selected, 1):
             try:
-                result = run_intent(intent)
+                result = with_retry(lambda item=intent: run_intent(item))
             except Exception as exc:
                 result = failure_result(
                     intent, f"runner/API failure: {type(exc).__name__}: {exc}"
                 )
+            if rate_limited(result):
+                print("Rate limit still active. Stopping; the remaining intents were not run.")
+                break
             results.append(result)
             status = "PASS" if result["success"] else "FAIL"
             print(f"{number}/{len(selected)} intent {intent['id']}: {status}")
             time.sleep(PACE)
         try:
-            multi = run_multiturn()
+            multi = with_retry(run_multiturn)
         except Exception as exc:
             multi["failed_checks"] = [
                 f"multi-turn runner failure: {type(exc).__name__}: {exc}"
             ]
     finally:
-        write_report(results, multi)
+        write_report(results, multi, len(selected) - len(results))
 
 
 if not BASE_URL:
