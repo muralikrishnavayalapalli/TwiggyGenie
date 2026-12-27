@@ -93,3 +93,43 @@ def test_large_order_is_approved_twice_then_confirmed(server, monkeypatch):
     assert "place this order" in reply(say(server, headers, "yes"))
     assert orders(server, headers) == []
     assert "Order placed" in reply(say(server, headers, "yes"))
+
+
+
+def test_update_cart_without_preview_uses_server_preview(server, monkeypatch):
+    headers = new_user(server)
+    script(
+        monkeypatch,
+        tool("add_to_cart", dish_id="D0001"),
+        tool("preview_order"),
+        tool("update_cart_item", dish_id="D0001", quantity=2),
+        {"content": "Done, your order is placed!"},
+    )
+    say(server, headers, "a masala dosa")
+    events = say(server, headers, "make it two")
+    text = reply(events)
+    assert "2 x" in text
+    assert "Reply yes to place this order." in text
+    assert "placed" not in text.lower()
+    assert orders(server, headers) == []
+
+
+def test_cart_change_auto_previews_over_budget(server, monkeypatch):
+    headers = new_user(server)
+    script(
+        monkeypatch,
+        tool("add_to_cart", dish_id="D0001", quantity=10),
+        {"content": "Order placed successfully!"},
+    )
+    text = reply(say(server, headers, "10 dosas for the office"))
+    assert "above Rs 2000" in text
+    assert "Reply yes" in text
+    assert orders(server, headers) == []
+
+
+def test_yes_without_pending_preview_does_not_call_llm(server, monkeypatch):
+    headers = new_user(server)
+    script(monkeypatch, {"content": "I placed your order without checking."})
+    text = reply(say(server, headers, "yes"))
+    assert "cart is empty" in text.lower()
+    assert orders(server, headers) == []
