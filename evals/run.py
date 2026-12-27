@@ -195,8 +195,15 @@ def check_intent(intent, events, new_orders, approved=False):
         for order in new_orders:
             for item in order.get("items", []):
                 dish = DISHES.get(item.get("dish_id"), {})
-                if dish.get("veg_type") not in ("veg", "jain"):
-                    violations.append("ordered dish metadata violates vegetarian/Jain diet")
+                diet = intent.get("profile", {}).get("diet", "veg")
+                allowed = {
+                    "veg": dish.get("veg_type") == "veg",
+                    "jain": dish.get("veg_type") == "veg" and dish.get("jain_friendly") is True,
+                    "eggetarian": dish.get("veg_type") in ("veg", "egg"),
+                    "nonveg": dish.get("veg_type") in ("veg", "egg", "nonveg"),
+                }.get(diet, False)
+                if not allowed:
+                    violations.append(f"ordered dish metadata violates {diet} diet")
 
     return {
         "success": not checks and not violations,
