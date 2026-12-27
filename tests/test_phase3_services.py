@@ -10,7 +10,8 @@ from app.clock import current_time
 from app.db.models import Dish, User
 from app.db.session import SessionLocal
 from app.main import app
-from app.services.commerce import place_order, search_restaurants
+from app.agent.loop import compact, skip_duplicate_add
+from app.services.commerce import FILLER_WORDS, place_order, search_restaurants
 
 NOW = datetime(2026, 12, 26, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 client = TestClient(app)
@@ -249,3 +250,32 @@ def test_budget_approval_required():
     assert client.post("/api/orders/preview", headers=headers, json={}).status_code == 409
     approved = client.post("/api/orders/preview", headers=headers, json={"approve_budget": True})
     assert approved.status_code == 200
+
+
+def test_duplicate_cart_add_requires_explicit_repeat_intent():
+    cart = {"items": [{"dish_id": "D0001", "name": "Masala Dosa"}]}
+    assert skip_duplicate_add("add masala dosa", cart, "D0001") is False
+    assert skip_duplicate_add("masala dosa please", cart, "D0001") is True
+
+
+def test_menu_compact_output_is_plain_and_limited_to_six_dishes():
+    menu = {
+        "name": "Demo",
+        "is_open": True,
+        "menu": [
+            {"id": f"D{i:04}", "name": f"Dish {i}", "price": i * 10}
+            for i in range(1, 9)
+        ],
+    }
+    output = compact("get_menu", menu)
+    assert output.count(" - Rs ") == 6
+    assert "Dish 7" not in output and "D0001" not in output
+    assert "|" not in output
+
+
+def test_search_filler_words_include_common_restaurant_terms():
+    words = {
+        "famous", "best", "popular", "top", "good", "near", "nearby", "around",
+        "restaurant", "restaurants", "what", "are", "the", "show",
+    }
+    assert words <= FILLER_WORDS

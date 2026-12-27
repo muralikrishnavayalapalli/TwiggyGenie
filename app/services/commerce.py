@@ -188,6 +188,8 @@ SPICY_LEVEL = 3
 FILLER_WORDS = {
     "a", "an", "any", "dish", "eat", "food", "hot", "i", "me", "some", "something",
     "spicy", "tasty", "to", "veg", "vegetarian", "want",
+    "famous", "best", "popular", "top", "good", "near", "nearby", "around",
+    "restaurant", "restaurants", "what", "are", "the", "show",
 }
 
 

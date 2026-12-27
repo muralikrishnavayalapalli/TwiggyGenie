@@ -32,6 +32,7 @@ and enforced by the server; never ask for them.
 For a food request, call search_restaurants once. query is only a dish, cuisine or restaurant
 name; use min_spice_level for spicy food. Then add one dish from matching_dishes of an open
 restaurant and call preview_order. Use get_menu only if the user wants to see a menu.
+Never show ids, tables or markdown. For menus, list at most 6 dishes as "name - Rs price".
 Do not ask about cuisine when any matching dish will do. Ask one short question only when you
 cannot tell what food the user wants. If search returns nothing, say so and suggest one change.
 A cart holds one restaurant. To change quantities or swap a dish, call view_cart for the ids,
@@ -59,6 +60,15 @@ async def call_tool(mcp: ClientSession, name: str, arguments: dict):
     return data.get("result", data) if isinstance(data, dict) else data
 
 
+def has_add_intent(text: str) -> bool:
+    return bool(re.search(r"\b(more|another|extra|add)\b", text.casefold()))
+
+
+def skip_duplicate_add(text: str, cart: dict, dish_id: str) -> bool:
+    already_added = any(item.get("dish_id") == dish_id for item in cart.get("items", []))
+    return already_added and not has_add_intent(text)
+
+
 def compact(name: str, data) -> str:
     """Shrink large results so a turn fits within free-tier token limits."""
     if name == "search_restaurants":
@@ -66,9 +76,8 @@ def compact(name: str, data) -> str:
         return json.dumps(rows, separators=(",", ":"))
     if name == "get_menu":
         lines = [
-            f"{d['id']} | {d['name']} | Rs {d['price']} | {d['veg_type']} | spice "
-            f"{d['spice_level']} | {d['prep_minutes']} min | {','.join(d['allergens']) or '-'}"
-            for d in data["menu"]
+            f"{dish['name']} - Rs {dish['price']}"
+            for dish in data["menu"][:6]
         ]
         return f"{data['name']} (open: {data['is_open']})\n" + "\n".join(lines)
     return json.dumps(data, separators=(",", ":"))
@@ -221,6 +230,7 @@ async def handle_request(mcp, state: dict, text: str):
         for call in requested:
             name = call["function"]["name"]
             data = None
+            skipped_add = False
             try:
                 arguments = json.loads(call["function"].get("arguments") or "{}")
                 if name == "search_restaurants":
@@ -236,9 +246,22 @@ async def handle_request(mcp, state: dict, text: str):
                         yield item
                     output = previewed
                 else:
-                    data = await call_tool(mcp, name, arguments)
-                    output = compact(name, data)
-                    if name in ("add_to_cart", "update_cart_item", "view_cart"):
+                    if name == "add_to_cart":
+                        cart = await call_tool(mcp, "view_cart", {})
+                        yield event("cart", cart=cart)
+                        if skip_duplicate_add(text, cart, arguments.get("dish_id", "")):
+                            skipped_add = True
+                            events, previewed, data = await preview(mcp, state, {})
+                            for item in events:
+                                yield item
+                            output = f"That dish is already in your cart.\n{previewed}"
+                        else:
+                            data = await call_tool(mcp, name, arguments)
+                            output = compact(name, data)
+                    else:
+                        data = await call_tool(mcp, name, arguments)
+                        output = compact(name, data)
+                    if name in ("add_to_cart", "update_cart_item", "view_cart") and not skipped_add:
                         state.pop("pending", None)
                         previewed = None
                         if name in ("add_to_cart", "update_cart_item"):
