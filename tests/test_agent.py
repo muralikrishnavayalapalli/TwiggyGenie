@@ -95,7 +95,6 @@ def test_large_order_is_approved_twice_then_confirmed(server, monkeypatch):
     assert "Order placed" in reply(say(server, headers, "yes"))
 
 
-
 def test_update_cart_without_preview_uses_server_preview(server, monkeypatch):
     headers = new_user(server)
     script(
