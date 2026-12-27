@@ -264,3 +264,10 @@ def test_one_dish_order_needs_no_model_call_for_the_preview(server, monkeypatch)
     # The script has a single answer, so a second model call would fail the test.
     script(monkeypatch, tool("add_to_cart", dish_id="D0001"))
     assert "Reply yes" in reply(say(server, new_user(server), "a masala dosa"))
+
+
+def test_preview_made_by_code_is_visible_in_the_trace(server, monkeypatch):
+    script(monkeypatch, tool("add_to_cart", dish_id="D0001"))
+    events = say(server, new_user(server), "a masala dosa")
+    steps = [(e["type"], e["name"]) for e in events if e["type"].startswith("tool_")]
+    assert steps[-2:] == [("tool_call", "preview_order"), ("tool_result", "preview_order")]

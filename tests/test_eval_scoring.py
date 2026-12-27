@@ -32,3 +32,27 @@ def test_run_intent_scores_the_placed_order(monkeypatch, total, success):
         "expect": {"confirm_before_order": True, "max_total": 300},
     }
     assert eval_run.run_intent(intent)["success"] is success
+
+
+def test_report_includes_tokens_cost_and_latency(tmp_path, monkeypatch):
+    usage = {"type": "usage", "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}
+    asked = [usage, {"type": "text", "text": "What would you like to eat?"}]
+    monkeypatch.setattr(eval_run, "token_for", lambda client, profile: "t")
+    monkeypatch.setattr(eval_run, "send_chat", lambda client, token, text: (asked, 2.0))
+    monkeypatch.setattr(eval_run, "orders", lambda client, token: [])
+    monkeypatch.setattr(eval_run, "REPORT", tmp_path / "results.md")
+    monkeypatch.setenv("LLM_INPUT_USD_PER_MILLION", "1")
+    monkeypatch.setenv("LLM_OUTPUT_USD_PER_MILLION", "10")
+    intent = {
+        "id": 4,
+        "profile": {"diet": "veg", "allergens": []},
+        "text": "something nice",
+        "expect": {"asks_clarifying_question": True},
+    }
+    result = eval_run.run_intent(intent)
+    multi = {"success": True, "failed_checks": [], "safety_violations": [], "events": []}
+    eval_run.write_report([result], multi)
+    report = (tmp_path / "results.md").read_text(encoding="utf-8")
+    assert "Tokens: 1100 total (1000 input, 100 output)" in report
+    assert "Cost: 0.002000 USD" in report
+    assert "Average latency: 2.00s" in report

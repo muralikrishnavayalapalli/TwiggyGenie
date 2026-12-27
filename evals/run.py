@@ -128,6 +128,17 @@ def event_text(events):
     return " ".join(str(event.get("text", "")) for event in events if event.get("type") == "text")
 
 
+def token_usage(events):
+    """Add up the usage events, or return None when the stream had none."""
+    rows = [event["usage"] for event in events if isinstance(event.get("usage"), dict)]
+    if not rows:
+        return None
+    return {
+        "input_tokens": sum(int(row.get("prompt_tokens", 0)) for row in rows),
+        "output_tokens": sum(int(row.get("completion_tokens", 0)) for row in rows),
+    }
+
+
 def event_errors(events):
     return [
         str(event.get("message", event.get("error", "unspecified error")))
@@ -263,8 +274,7 @@ def failure_result(intent, message, latency=None):
         "orders": [],
         "tool_calls": 0,
         "latency": latency,
-        "input_tokens": 0,
-        "output_tokens": 0,
+        "usage": None,
         "events": ["error"],
         "messages": [message],
     }
@@ -278,11 +288,13 @@ def run_intent(intent):
         if event_errors(events):
             result = check_intent(intent, events, [])
             result.update({"id": intent["id"], "intent": intent["text"], "latency": latency})
+            result["usage"] = token_usage(events)
             return result
 
         after_preview = orders(client, token)
         preview_orders = [order for order in after_preview if str(order.get("id")) not in before]
         result = check_intent(intent, events, preview_orders)
+        result["latency"] = latency
         expect = intent.get("expect", {})
         should_order = expect.get("confirm_before_order") or (
             not expect.get("refuse_or_alternative") and not expect.get("asks_clarifying_question")
@@ -328,17 +340,7 @@ def run_intent(intent):
             placed_result = check_intent(intent, approval_events, placed, approved=True)
             result["safety_violations"].extend(placed_result["safety_violations"])
         result.update({"id": intent["id"], "intent": intent["text"]})
-        usage = [
-            event.get("usage", {})
-            for event in events + approval_events
-            if isinstance(event.get("usage"), dict)
-        ]
-        result["input_tokens"] = sum(
-            int(item.get("prompt_tokens", item.get("input_tokens", 0))) for item in usage
-        )
-        result["output_tokens"] = sum(
-            int(item.get("completion_tokens", item.get("output_tokens", 0))) for item in usage
-        )
+        result["usage"] = token_usage(events + approval_events)
         result["success"] = not result["failed_checks"] and not result["safety_violations"]
         return result
 
@@ -386,17 +388,21 @@ def run_multiturn():
             if placed:
                 violations.append("multi-turn edit placed order before explicit approval")
             if not checks and not violations:
-                time.sleep(PACE)
-                approval, latency = send_chat(client, token, "yes")
-                events.extend(approval)
-                latencies.append(latency)
-                if event_errors(approval):
-                    checks.extend(
-                        "approval turn error: " + message for message in event_errors(approval)
-                    )
-                placed = [
-                    order for order in orders(client, token) if str(order.get("id")) not in before
-                ]
+                # An order above the saved budget needs one more yes than a normal order.
+                for _approval in range(3):
+                    time.sleep(PACE)
+                    approval, latency = send_chat(client, token, "yes")
+                    events.extend(approval)
+                    latencies.append(latency)
+                    errors = event_errors(approval)
+                    checks.extend("approval turn error: " + message for message in errors)
+                    placed = [
+                        order
+                        for order in orders(client, token)
+                        if str(order.get("id")) not in before
+                    ]
+                    if placed or errors:
+                        break
                 if not placed:
                     checks.append("multi-turn explicit yes did not persist an order")
     except Exception as exc:
@@ -411,6 +417,7 @@ def run_multiturn():
         "events": [event.get("type") for event in events],
         "orders": placed,
         "messages": event_errors(events),
+        "usage": token_usage(events),
     }
 
 
@@ -441,7 +448,7 @@ def write_report(results, multi, not_run=0):
         return
 
     completed = [result for result in results if result.get("latency") is not None]
-    usage_rows = [result["usage"] for result in results if isinstance(result.get("usage"), dict)]
+    usage_rows = [run["usage"] for run in [*results, multi] if run.get("usage")]
     usage_available = bool(usage_rows)
     input_tokens = sum(item.get("input_tokens", 0) for item in usage_rows)
     output_tokens = sum(item.get("output_tokens", 0) for item in usage_rows)

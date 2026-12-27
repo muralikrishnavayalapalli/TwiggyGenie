@@ -133,10 +133,18 @@ async def preview(mcp, state: dict, flags: dict):
     return events, reply, data
 
 
+async def preview_from_code(mcp, state: dict, flags: dict):
+    """Preview without a model call, but keep the step visible in the tool trace."""
+    events, reply, _ = await preview(mcp, state, flags)
+    started = event("tool_call", name="preview_order", arguments=flags)
+    finished = event("tool_result", name="preview_order", ok=True)
+    return [started, *events, finished], reply
+
+
 async def handle_yes(mcp, state: dict):
     pending = state.pop("pending")
     if "confirmation_id" not in pending:
-        events, reply, _ = await preview(mcp, state, pending["flags"])
+        events, reply = await preview_from_code(mcp, state, pending["flags"])
     else:
         arguments = {"confirmation_id": pending["confirmation_id"]}
         order = await call_tool(mcp, "place_order", arguments)
@@ -159,7 +167,7 @@ async def handle_unpending_yes(mcp, state: dict):
         reply = "Your cart is empty. Add something before placing an order."
         yield event("cart", cart=cart)
     else:
-        events, reply, _ = await preview(mcp, state, {})
+        events, reply = await preview_from_code(mcp, state, {})
         for item in events:
             yield item
     state["turns"].append([{"role": "assistant", "content": reply}])
@@ -231,7 +239,7 @@ async def handle_request(mcp, state: dict, text: str):
             continue
         if not requested:
             if cart_changed:
-                events, reply, _ = await preview(mcp, state, {})
+                events, reply = await preview_from_code(mcp, state, {})
                 for item in events:
                     yield item
             else:
@@ -241,7 +249,7 @@ async def handle_request(mcp, state: dict, text: str):
         if calls > MAX_TOOL_CALLS:
             reply = "That took too many steps. Please try a simpler request."
             if cart_changed:
-                events, reply, _ = await preview(mcp, state, {})
+                events, reply = await preview_from_code(mcp, state, {})
                 for item in events:
                     yield item
             break
@@ -293,7 +301,7 @@ async def handle_request(mcp, state: dict, text: str):
         # The next step after filling the cart is always a preview, so do it without
         # spending another model call. Messages asking for several things carry on.
         if cart_ready and not previewed and not wants_several(text):
-            events, previewed, _ = await preview(mcp, state, {})
+            events, previewed = await preview_from_code(mcp, state, {})
             for item in events:
                 yield item
         # The preview text is written by code with a server-generated preview, not model-authored
