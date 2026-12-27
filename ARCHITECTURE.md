@@ -85,6 +85,8 @@ but the design does not depend on it: the approval and safety checks run in the 
 - Status is calculated from the time since the order was placed: ACCEPTED after 1 minute,
   PREPARING after 3, OUT_FOR_DELIVERY after 15 and DELIVERED after 30. There is no background job,
   so a restart loses nothing.
+- The web page follows an order through `GET /api/orders/{id}/events`. This SSE stream checks the
+  status every 5 seconds and pushes it when it changes. The page reconnects if the stream drops.
 
 ## Trade-offs
 

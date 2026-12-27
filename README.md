@@ -1,7 +1,8 @@
 # Twiggy Genie
 
 Order food in plain language, from the Genie web chat or from any MCP client. Both use the same
-nine MCP tools, and the safety rules are in the server code.
+nine MCP tools, and the safety rules are in the server code. The web chat also shows each tool call,
+the cart and live order status.
 
 - Live app: https://twiggygenie-4o2k.onrender.com
 - MCP endpoint: https://twiggygenie-4o2k.onrender.com/mcp

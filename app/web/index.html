@@ -4,52 +4,89 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Twiggy Genie</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 16px; }
-  form, #app { display: grid; gap: 8px; }
-  form { max-width: 360px; }
-  input, select, button { font: inherit; padding: 8px; }
-  #app { grid-template-columns: 2fr 1fr; }
-  #log { border: 1px solid #ccc; height: 65vh; overflow-y: auto; padding: 8px; }
-  #log p { white-space: pre-wrap; margin: 6px 0; }
-  .user { text-align: right; color: #0b57d0; }
-  .tool { color: #777; font-size: 13px; }
-  #send { max-width: none; grid-template-columns: 1fr auto; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, sans-serif; line-height: 1.4; color: #222;
+    margin: 0 auto; max-width: 960px; padding: 12px 16px;
+  }
+  h1 { font-size: 22px; margin: 4px 0 12px; }
+  h2 { font-size: 16px; margin: 0 0 6px; }
+  input, select, button { font: inherit; padding: 10px; min-width: 0; }
+  button { background: #b3401f; border: 0; border-radius: 6px; color: #fff; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: 0.6; }
+  #auth { display: grid; gap: 8px; max-width: 380px; }
+  #auth details > * { margin: 8px 0; }
+  #auth details > select, #auth details > input { width: 100%; }
+  fieldset { border: 1px solid #ccc; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  #app { display: grid; gap: 16px; grid-template-columns: 2fr 1fr; }
+  #log { border: 1px solid #ccc; border-radius: 6px; height: 65vh; overflow-y: auto; padding: 8px; }
+  #log p { margin: 6px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  #log .user { color: #0b57d0; text-align: right; }
+  #log .tool { color: #666; font-size: 13px; }
+  #log .status { color: #1a7037; }
+  .error { color: #b00020; }
+  #send { display: grid; gap: 8px; grid-template-columns: 1fr auto; margin-top: 8px; }
+  #cart, #orders { margin-bottom: 16px; white-space: pre-line; }
   [hidden] { display: none !important; }
-  @media (max-width: 640px) { #app { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) {
+    #app { grid-template-columns: 1fr; }
+    #log { height: 50vh; }
+    input, select { font-size: 16px; }
+  }
 </style>
 <h1>Twiggy Genie</h1>
 <form id="auth">
-  <input name="email" type="email" placeholder="Email" required>
+  <input name="email" type="email" placeholder="Email" aria-label="Email" required>
   <input name="password" type="password" placeholder="Password (8+ characters)"
-         minlength="8" required>
-  <p>New account details (not needed to log in)</p>
-  <select name="city">
-    <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
-    <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
-  </select>
-  <select name="diet">
-    <option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option>
-  </select>
-  <input name="allergens" placeholder="Allergens, e.g. peanut, dairy">
-  <input name="budget" type="number" value="500" min="1">
-  <input name="address" placeholder="Delivery address">
-  <button name="action" value="signup">Sign up</button>
+         aria-label="Password" minlength="8" required>
+  <details open>
+    <summary>Details for a new account</summary>
+    <select name="city" aria-label="City">
+      <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+      <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+    </select>
+    <select name="diet" aria-label="Diet">
+      <option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option>
+    </select>
+    <fieldset id="allergens"><legend>Allergens to avoid</legend></fieldset>
+    <input name="budget" type="number" value="500" min="1" aria-label="Budget in rupees">
+    <input name="address" placeholder="Delivery address" aria-label="Delivery address">
+  </details>
   <button name="action" value="login">Log in</button>
-  <p id="problem" role="alert"></p>
+  <button name="action" value="signup">Sign up</button>
+  <p id="problem" class="error" role="alert"></p>
 </form>
 <div id="app" hidden>
   <section>
     <div id="log" aria-live="polite"></div>
     <form id="send">
-      <input id="message" placeholder="Something spicy under 300" maxlength="1000" required>
+      <input id="message" placeholder="Something spicy under 300" aria-label="Message"
+             maxlength="1000" autocomplete="off" required>
       <button>Send</button>
     </form>
   </section>
-  <aside><h2>Cart</h2><div id="cart">Empty</div></aside>
+  <aside>
+    <h2>Cart</h2>
+    <div id="cart">Loading...</div>
+    <h2>Orders</h2>
+    <div id="orders">Loading...</div>
+  </aside>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
+const FINISHED = ["DELIVERED", "CANCELLED"];
+const orders = new Map();
 let token = "";
+
+for (const name of ["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"]) {
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.name = "allergens";
+  box.value = name;
+  label.append(box, " " + name.replace("_", " "));
+  $("allergens").append(label);
+}
 
 function line(text, kind) {
   const p = document.createElement("p");
@@ -57,75 +94,168 @@ function line(text, kind) {
   p.className = kind || "";
   $("log").append(p);
   $("log").scrollTop = $("log").scrollHeight;
+  return p;
 }
 
-function api(path, method, body) {
+function problemText(data, status) {
+  if (typeof data?.detail === "string") return data.detail;
+  if (Array.isArray(data?.detail)) return data.detail.map((d) => d.msg).join("; ");
+  return `The server returned an error (${status}). Please try again.`;
+}
+
+async function api(path, method = "GET", body) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
-  return fetch("/api" + path, { method, headers, body: body && JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetch("/api" + path, { method, headers, body: body && JSON.stringify(body) });
+  } catch {
+    throw new Error("Could not reach the server. Check your connection and try again.");
+  }
+  if (res.status === 401 && token) {
+    token = "";
+    $("app").hidden = true;
+    $("auth").hidden = false;
+    throw new Error("Your session has ended. Please log in again.");
+  }
+  if (!res.ok) throw new Error(problemText(await res.json().catch(() => null), res.status));
+  return res;
+}
+
+async function readEvents(res, handle) {
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop();
+    for (const part of parts) {
+      if (part.startsWith("data: ")) handle(JSON.parse(part.slice(6)));
+    }
+  }
 }
 
 function showCart(cart) {
   const rows = cart.items.map((i) => `${i.quantity} x ${i.name}: Rs ${i.line_total}`);
   $("cart").textContent = rows.length ? [...rows, `Total: Rs ${cart.total}`].join("\n") : "Empty";
-  $("cart").style.whiteSpace = "pre-line";
+}
+
+function showOrders() {
+  const rows = [...orders.values()].slice(-5).reverse().map((order) => {
+    const items = order.items.map((i) => `${i.quantity} x ${i.name}`).join(", ");
+    return `${items}\nRs ${order.total}: ${order.status.replaceAll("_", " ")}`;
+  });
+  $("orders").textContent = rows.join("\n\n") || "None yet";
+}
+
+async function follow(order) {
+  const session = token;
+  while (!FINISHED.includes(order.status) && token === session) {
+    try {
+      await readEvents(await api(`/orders/${order.id}/events`), (item) => {
+        if (item.status === order.status || token !== session) return;
+        order.status = item.status;
+        showOrders();
+        line(`Order update: ${item.status.replaceAll("_", " ")}`, "status");
+      });
+    } catch { /* The connection dropped. Try again below. */ }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+}
+
+async function loadOrders() {
+  const list = await (await api("/orders")).json();
+  for (const order of list.reverse()) {
+    if (orders.has(order.id)) continue;
+    orders.set(order.id, order);
+    follow(order);
+  }
+  showOrders();
+}
+
+async function refresh(load, id) {
+  try {
+    await load();
+  } catch (error) {
+    $(id).textContent = error.message;
+  }
 }
 
 $("auth").onsubmit = async (e) => {
   e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target));
-  const signup = e.submitter.value === "signup";
+  const form = new FormData(e.target);
+  const f = Object.fromEntries(form);
+  const button = e.submitter;
+  const signup = button.value === "signup";
   const body = { email: f.email, password: f.password };
   if (signup) {
     Object.assign(body, { city: f.city, diet: f.diet, budget: Number(f.budget),
-      allergens: f.allergens.split(",").map((a) => a.trim()).filter(Boolean) });
+      allergens: form.getAll("allergens") });
   }
-  const res = await api(signup ? "/auth/signup" : "/auth/login", "POST", body);
-  const data = await res.json();
-  if (!res.ok) {
-    $("problem").textContent = typeof data.detail === "string"
-      ? data.detail : data.detail.map((d) => d.msg).join("; ");
-    return;
+  const label = button.textContent;
+  $("problem").textContent = "";
+  button.disabled = true;
+  button.textContent = "Please wait. The server may need a minute to start.";
+  try {
+    const res = await api(signup ? "/auth/signup" : "/auth/login", "POST", body);
+    token = (await res.json()).token;
+    if (signup && f.address) await api("/auth/profile", "PATCH", { address: f.address });
+    orders.clear();
+    $("log").textContent = "";
+    e.target.hidden = true;
+    $("app").hidden = false;
+    line("Hi, I am Genie. What would you like to eat?");
+    refresh(async () => showCart(await (await api("/cart")).json()), "cart");
+    refresh(loadOrders, "orders");
+  } catch (error) {
+    $("problem").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
   }
-  token = data.token;
-  if (signup && f.address) await api("/auth/profile", "PATCH", { address: f.address });
-  e.target.hidden = true;
-  $("app").hidden = false;
-  showCart(await (await api("/cart", "GET")).json());
 };
 
 $("send").onsubmit = async (e) => {
   e.preventDefault();
   const input = $("message");
   const button = e.target.querySelector("button");
-  const message = input.value;
+  const message = input.value.trim();
+  if (!message || button.disabled) return;
   input.value = "";
   button.disabled = true;
   line(message, "user");
+  const waiting = line("Genie is working...", "tool");
+  let answered = false;
+  const say = (text, kind) => {
+    line(text, kind);
+    $("log").append(waiting);
+  };
   try {
-    const res = await api("/chat", "POST", { message });
-    if (!res.ok) throw new Error("Request failed. Please log in again.");
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop();
-      for (const part of parts) {
-        const item = JSON.parse(part.slice(6));
-        if (item.type === "text") line(item.text);
-        if (item.type === "error") line(item.message);
-        if (item.type === "cart") showCart(item.cart);
-        if (item.type === "tool_call") line(`→ ${item.name} ${JSON.stringify(item.arguments)}`, "tool");
-        if (item.type === "tool_result" && !item.ok) line(`✗ ${item.error}`, "tool");
+    await readEvents(await api("/chat", "POST", { message }), (item) => {
+      if (item.type === "text" || item.type === "error") {
+        answered = true;
+        say(item.text || item.message, item.type === "error" ? "error" : "");
       }
-    }
+      if (item.type === "cart") showCart(item.cart);
+      if (item.type === "tool_call") {
+        say(`→ ${item.name} ${JSON.stringify(item.arguments)}`, "tool");
+      }
+      if (item.type === "tool_result" && !item.ok) say(`✗ ${item.error}`, "tool");
+      if (item.type === "tool_result" && item.ok && item.name === "place_order") {
+        refresh(loadOrders, "orders");
+      }
+    });
+    if (!answered) throw new Error("The reply was cut off. Please send that again.");
   } catch (error) {
-    line(error.message);
+    line(error.message, "error");
+    if (!token) $("problem").textContent = error.message;
+  } finally {
+    waiting.remove();
+    button.disabled = false;
+    input.focus();
   }
-  button.disabled = false;
 };
 </script>
 </html>
