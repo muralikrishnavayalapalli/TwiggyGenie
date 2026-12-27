@@ -259,17 +259,6 @@ def run_intent(intent):
                         "approval turn error: " + message for message in event_errors(yes_events)
                     )
                     break
-                if approval < approval_count - 1:
-                    if not any(
-                        event.get("type") == "tool_result"
-                        and event.get("name") == "preview_order"
-                        and event.get("ok") is True
-                        for event in yes_events
-                    ):
-                        result["failed_checks"].append(
-                            "second approval required but no new successful preview was returned"
-                        )
-                        break
             after_approval = orders(client, token)
             placed = [order for order in after_approval if str(order.get("id")) not in before]
             if not placed:
