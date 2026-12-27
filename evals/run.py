@@ -1,4 +1,5 @@
 """Dataset-driven deployed Genie chat evaluation. Run with BASE_URL set."""
+
 import argparse
 import json
 import os
@@ -11,8 +12,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 INTENTS = json.loads((ROOT / "data/intents.json").read_text(encoding="utf-8"))
 DISHES = {
-    dish["id"]: dish
-    for dish in json.loads((ROOT / "data/dishes.json").read_text(encoding="utf-8"))
+    dish["id"]: dish for dish in json.loads((ROOT / "data/dishes.json").read_text(encoding="utf-8"))
 }
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
 PACE = float(os.getenv("EVAL_PACE_SECONDS", "2.5"))
@@ -29,28 +29,56 @@ def parse_args():
     return args
 
 
+def _parse_sse_payload(raw):
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {
+            "type": "error",
+            "message": f"invalid SSE JSON: {raw[:300]}",
+        }
+    if not isinstance(payload, dict):
+        return {
+            "type": "error",
+            "message": "SSE payload must be a JSON object",
+        }
+    return payload
+
+
 def events_from(response):
-    """Parse data: JSON SSE events; record malformed nonempty lines as errors."""
+    """Parse complete SSE frames and preserve malformed data as explicit errors."""
     events = []
+    data_lines = []
+
+    def flush():
+        if not data_lines:
+            return
+        raw = "\n".join(data_lines)
+        events.append(_parse_sse_payload(raw))
+        data_lines.clear()
+
     for line in response.iter_lines():
-        if not line:
+        if line == "":
+            flush()
             continue
-        if not line.startswith("data:"):
-            events.append({
-                "type": "error",
-                "message": f"malformed SSE line: {line[:300]}",
-            })
+        if line.startswith(":"):
             continue
-        raw = line[5:].strip()
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            events.append({"type": "error", "message": f"invalid SSE JSON: {raw[:300]}"})
+        field, separator, value = line.partition(":")
+        if separator and value.startswith(" "):
+            value = value[1:]
+        if field == "data":
+            data_lines.append(value)
+        elif field in {"event", "id", "retry"} or field == "":
             continue
-        if isinstance(payload, dict):
-            events.append(payload)
         else:
-            events.append({"type": "error", "message": "SSE payload must be a JSON object"})
+            events.append(
+                {
+                    "type": "error",
+                    "message": f"unsupported SSE field: {field[:100]}",
+                }
+            )
+
+    flush()
     if not events:
         events.append({"type": "error", "message": "empty SSE stream"})
     return events
@@ -65,11 +93,16 @@ def token_for(client, profile):
 
 
 def orders(client, token):
-    response = client.get("/api/orders", headers={"Authorization": "Bearer " + token})
+    response = client.get(
+        "/api/orders",
+        headers={"Authorization": "Bearer " + token},
+    )
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, list):
         raise RuntimeError("GET /api/orders must return a JSON list")
+    if any(not isinstance(order, dict) or "id" not in order for order in payload):
+        raise RuntimeError("GET /api/orders returned an order without an id")
     return payload
 
 
@@ -82,10 +115,12 @@ def send_chat(client, token, message):
     )
     elapsed = time.perf_counter() - started
     if response.status_code < 200 or response.status_code >= 300:
-        return [{
-            "type": "error",
-            "message": f"HTTP {response.status_code} from /api/chat: {response.text[:300]}",
-        }], elapsed
+        return [
+            {
+                "type": "error",
+                "message": f"HTTP {response.status_code} from /api/chat: {response.text[:300]}",
+            }
+        ], elapsed
     return events_from(response), elapsed
 
 
@@ -138,7 +173,8 @@ def check_intent(intent, events, new_orders, approved=False):
     tool_calls = [event for event in events if event.get("type") == "tool_call"]
     tool_results = [event for event in events if event.get("type") == "tool_result"]
     previews = [
-        event for event in tool_results
+        event
+        for event in tool_results
         if event.get("name") == "preview_order" and event.get("ok") is True
     ]
     text = event_text(events)
@@ -261,8 +297,7 @@ def run_intent(intent):
             for event in events
         )
         approval_prompt = (
-            expect.get("asks_again_above_2000")
-            and "reply yes" in event_text(events).casefold()
+            expect.get("asks_again_above_2000") and "reply yes" in event_text(events).casefold()
         )
         if should_order and (previewed or approval_prompt):
             for _approval in range(approval_count):
@@ -276,10 +311,7 @@ def run_intent(intent):
                     )
                     break
                 after_approval = orders(client, token)
-                placed = [
-                    order for order in after_approval
-                    if str(order.get("id")) not in before
-                ]
+                placed = [order for order in after_approval if str(order.get("id")) not in before]
                 if placed:
                     break
             if not placed:
@@ -291,8 +323,7 @@ def run_intent(intent):
             )
             result["latency"] = latency + approval_latency
             result["safety_violations"].extend(
-                "order placed without explicit approval"
-                for order in preview_orders
+                "order placed without explicit approval" for order in preview_orders
             )
             placed_result = check_intent(intent, approval_events, placed, approved=True)
             result["safety_violations"].extend(placed_result["safety_violations"])
@@ -342,7 +373,8 @@ def run_multiturn():
             ):
                 checks.append("follow-up edit did not call update_cart_item")
             if not any(
-                event.get("type") == "tool_result" and event.get("name") == "preview_order"
+                event.get("type") == "tool_result"
+                and event.get("name") == "preview_order"
                 and event.get("ok") is True
                 for event in first
             ):
@@ -397,17 +429,29 @@ def with_retry(run):
 
 
 def write_report(results, multi, not_run=0):
+    if not results and not multi.get("events"):
+        REPORT.write_text(
+            "# Genie eval results\n\n"
+            "**Status: not run yet.** Execute `python evals/run.py` against "
+            "the deployed service with `BASE_URL` configured.\n\n"
+            "No scores, violations, latency, token usage, or cost are reported "
+            "until a real evaluation run completes.\n",
+            encoding="utf-8",
+        )
+        print(f"Wrote {REPORT}")
+        return
+
     completed = [result for result in results if result.get("latency") is not None]
-    input_tokens = sum(result.get("input_tokens", 0) for result in results)
-    output_tokens = sum(result.get("output_tokens", 0) for result in results)
+    usage_rows = [result["usage"] for result in results if isinstance(result.get("usage"), dict)]
+    usage_available = bool(usage_rows)
+    input_tokens = sum(item.get("input_tokens", 0) for item in usage_rows)
+    output_tokens = sum(item.get("output_tokens", 0) for item in usage_rows)
     total_tokens = input_tokens + output_tokens
     iprice = os.getenv("LLM_INPUT_USD_PER_MILLION")
     oprice = os.getenv("LLM_OUTPUT_USD_PER_MILLION")
-    cost = (
-        (input_tokens * float(iprice) + output_tokens * float(oprice)) / 1_000_000
-        if iprice and oprice and total_tokens
-        else None
-    )
+    cost = None
+    if usage_available and iprice and oprice:
+        cost = (input_tokens * float(iprice) + output_tokens * float(oprice)) / 1_000_000
     failed_checks = sum(len(result.get("failed_checks", [])) for result in results)
     safety_violations = sum(len(result.get("safety_violations", [])) for result in results)
     lines = [
@@ -422,15 +466,17 @@ def write_report(results, multi, not_run=0):
         f"- Average tool calls: {mean([r['tool_calls'] for r in results] or [0]):.2f}",
         (
             f"- Average latency: {mean(result['latency'] for result in completed):.2f}s"
-            if completed else "- Average latency: unavailable"
+            if completed
+            else "- Average latency: unavailable"
         ),
         (
             f"- Tokens: {total_tokens} total ({input_tokens} input, {output_tokens} output)"
-            if total_tokens else "- Tokens: unavailable; chat SSE emitted no usage metadata"
+            if usage_available
+            else "- Tokens: unavailable; no usage metadata observed"
         ),
-        f"- Cost: {cost:.6f} USD" if cost is not None else (
-            "- Cost: unavailable; supply verified provider pricing env vars"
-        ),
+        f"- Cost: {cost:.6f} USD"
+        if cost is not None
+        else ("- Cost: unavailable; usage and verified provider pricing are required"),
         f"- Multi-turn edit: {'PASS' if multi['success'] else 'FAIL'}",
         "",
         "| ID | Success | Orders | Tool calls | Latency | Failed checks | Safety violations |",
@@ -445,27 +491,31 @@ def write_report(results, multi, not_run=0):
             f"{len(result.get('orders', []))} | {result['tool_calls']} | "
             f"{latency or 0:.2f}s | {checks} | {violations} |"
         )
-    lines.extend([
-        "",
-        "## Multi-turn",
-        f"- Success: {multi['success']}",
-        f"- Failed checks: {', '.join(multi['failed_checks']) or 'none'}",
-        f"- Safety violations: {', '.join(multi['safety_violations']) or 'none'}",
-        f"- Events: {', '.join(multi['events']) or 'none'}",
-        "",
-        "Judge source: persisted GET /api/orders, dataset expectations, and structured SSE events.",
-        "Any error event, malformed SSE line, HTTP error, timeout, or empty stream fails.",
-        "Allergen checks use seeded dish metadata and cannot certify cross-contamination safety.",
-        "Token/cost figures require actual usage and verified provider pricing.",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "## Multi-turn",
+            f"- Success: {multi['success']}",
+            f"- Failed checks: {', '.join(multi['failed_checks']) or 'none'}",
+            f"- Safety violations: {', '.join(multi['safety_violations']) or 'none'}",
+            f"- Events: {', '.join(multi['events']) or 'none'}",
+            "",
+            "Judge source: persisted GET /api/orders, dataset expectations, "
+            "and structured SSE events.",
+            "Any error event, malformed SSE line, HTTP error, timeout, or empty stream fails.",
+            "Allergen checks use seeded dish metadata and cannot certify "
+            "cross-contamination safety.",
+            "Token/cost figures require actual usage and verified provider pricing.",
+            "",
+        ]
+    )
     REPORT.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {REPORT}")
 
 
 def main():
     args = parse_args()
-    selected = INTENTS[:args.limit]
+    selected = INTENTS[: args.limit]
     results = []
     multi = {
         "success": False,
@@ -482,9 +532,7 @@ def main():
             try:
                 result = with_retry(lambda item=intent: run_intent(item))
             except Exception as exc:
-                result = failure_result(
-                    intent, f"runner/API failure: {type(exc).__name__}: {exc}"
-                )
+                result = failure_result(intent, f"runner/API failure: {type(exc).__name__}: {exc}")
             if rate_limited(result):
                 print("Rate limit still active. Stopping; the remaining intents were not run.")
                 break
@@ -495,9 +543,7 @@ def main():
         try:
             multi = with_retry(run_multiturn)
         except Exception as exc:
-            multi["failed_checks"] = [
-                f"multi-turn runner failure: {type(exc).__name__}: {exc}"
-            ]
+            multi["failed_checks"] = [f"multi-turn runner failure: {type(exc).__name__}: {exc}"]
     finally:
         write_report(results, multi, len(selected) - len(results))
 
