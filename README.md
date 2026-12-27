@@ -135,7 +135,8 @@ npx @modelcontextprotocol/inspector --cli https://twiggygenie-4o2k.onrender.com/
 | `cancel_order` | `order_id` | Cancels while the order is PLACED or ACCEPTED |
 
 - Search filters: `query`, `cuisine`, `max_price`, `min_rating`, `max_eta_minutes`,
-  `min_spice_level`, `diet`, `exclude_allergens` and `city`. The saved city is always used.
+  `min_spice_level`, `max_spice_level`, `diet`, `exclude_allergens` and `city`.
+  The saved city is always used.
 - Extra limits for `add_to_cart`: `diet` and `exclude_allergens`.
 - Approval flags: `approve_budget` and `approve_high_value`.
 
@@ -190,6 +191,10 @@ The 19 failures:
   Bengaluru is closed. They have not been run again.
 
 The multi-turn edit test also failed: "make it two" did not lead to a quantity change.
+
+After this run, code was changed to handle "make it two" without the model, to search for milder
+dishes on "less spicy", and to tell the model when search may have hidden an unsafe dish. The
+evaluation has not been run again, so the numbers above do not include these changes.
 
 The full report goes to [evals/results.md](evals/results.md).
 

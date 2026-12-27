@@ -204,6 +204,8 @@ def add_cart_item(session, user, dish_id, quantity, now, diet=None, exclude_alle
 
 
 SPICY_LEVEL = 3
+MILD_LEVEL = 2
+MILD_WORDS = re.compile(r"\b(?:less|not|non)[\s-]+(?:too\s+|very\s+)?spicy\b|\bmild(?:er)?\b")
 FILLER_WORDS = {
     "a",
     "an",
@@ -253,6 +255,10 @@ FILLER_WORDS = {
 }
 
 
+def wants_mild(text: str) -> bool:
+    return bool(MILD_WORDS.search(text.casefold()))
+
+
 def singular(word: str) -> str:
     return word[:-1] if len(word) > 3 and word.endswith("s") and word[-2] != "s" else word
 
@@ -270,11 +276,16 @@ def search_restaurants(
     min_spice_level,
     now,
     exclude_allergens=(),
+    max_spice_level=None,
 ):
     # City always comes from the saved profile. The argument is accepted so that existing
     # clients keep working. Diet and allergens can only narrow what the profile allows.
     statement = select(Restaurant).where(Restaurant.city.ilike(user.city))
-    query_words = re.findall(r"[a-z0-9]+", (query or "").casefold())
+    query = (query or "").casefold()
+    if wants_mild(query):
+        max_spice_level = min(max_spice_level or MILD_LEVEL, MILD_LEVEL)
+        query = MILD_WORDS.sub(" ", query)
+    query_words = re.findall(r"[a-z0-9]+", query)
     words = [singular(word) for word in query_words if word not in FILLER_WORDS]
     name_query = " ".join(words)
     if "spicy" in query_words:
@@ -310,6 +321,8 @@ def search_restaurants(
             dishes = [d for d in dishes if d.price <= max_price]
         if min_spice_level is not None:
             dishes = [d for d in dishes if d.spice_level >= min_spice_level]
+        if max_spice_level is not None:
+            dishes = [d for d in dishes if d.spice_level <= max_spice_level]
         passing = [(d, eta_minutes(restaurant, user, d.prep_minutes)) for d in dishes]
         if max_eta is not None:
             passing = [(d, eta) for d, eta in passing if eta <= max_eta]

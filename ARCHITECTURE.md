@@ -72,6 +72,7 @@ saved. Approval flags are accepted only when that refusal exists for the same ca
 |---|---|---|
 | The food is clear, or any match will do | Model | Searches and fills the cart |
 | It cannot tell what food is wanted | Model | Asks one short question |
+| "Make it two" with one dish in the cart | Code | Changes the quantity without the model |
 | The cart changed | Code | Always shows a preview |
 | The total is above Rs 2,000 or the budget | Code | Asks for that approval first |
 | The whole message is a clear "yes" to a preview | Code | Places the order |

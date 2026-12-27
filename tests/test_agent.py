@@ -4,8 +4,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.agent.loop import PROMPT, apply_request_limits, trim_history
-from app.agent.rules import is_clear_yes, stated_budget
+from app.agent.loop import PROMPT, apply_request_limits, compact, trim_history
+from app.agent.rules import is_clear_yes, quantity_only, stated_budget
 
 HTTP_TIMEOUT_SECONDS = 20
 
@@ -271,3 +271,51 @@ def test_preview_made_by_code_is_visible_in_the_trace(server, monkeypatch):
     events = say(server, new_user(server), "a masala dosa")
     steps = [(e["type"], e["name"]) for e in events if e["type"].startswith("tool_")]
     assert steps[-2:] == [("tool_call", "preview_order"), ("tool_result", "preview_order")]
+
+
+def test_make_it_two_changes_the_only_dish_without_the_model(server, monkeypatch):
+    headers = new_user(server, budget=5000)
+    script(monkeypatch, tool("add_to_cart", dish_id="D0001"))
+    say(server, headers, "a masala dosa")
+    # The script is empty now, so a model call would fail the test.
+    events = say(server, headers, "make it two")
+    assert "2 x" in reply(events) and "Reply yes" in reply(events)
+    assert orders(server, headers) == []
+    say(server, headers, "yes")
+    assert orders(server, headers)[0]["items"][0]["quantity"] == 2
+
+
+def test_make_it_two_with_an_unclear_cart_goes_to_the_model(server, monkeypatch):
+    headers = new_user(server, budget=5000)
+    ask = {"content": "Two of which dish?"}
+    dosa, idli = tool("add_to_cart", dish_id="D0001"), tool("add_to_cart", dish_id="D0005")
+    script(monkeypatch, ask, dosa, idli, ask)
+    assert reply(say(server, headers, "make it two")) == "Two of which dish?"
+    say(server, headers, "a masala dosa")
+    say(server, headers, "idli sambar")
+    assert reply(say(server, headers, "make it two")) == "Two of which dish?"
+
+
+@pytest.mark.parametrize("text", ["make it two and add a coffee", "make it 0", "only veg", "two"])
+def test_other_messages_are_not_quantity_changes(text):
+    assert quantity_only(text) is None
+
+
+def test_swap_for_something_less_spicy(server, monkeypatch):
+    headers = new_user(server, budget=5000)
+    script(
+        monkeypatch,
+        tool("add_to_cart", dish_id="D0001"),
+        tool("search_restaurants", query="dosa", min_spice_level=3),
+        tool("update_cart_item", dish_id="D0001", quantity=0),
+        tool("add_to_cart", dish_id="D0008"),
+    )
+    say(server, headers, "a masala dosa")
+    events = say(server, headers, "swap the dosa for something less spicy")
+    search = next(e for e in events if e["type"] == "tool_call")
+    assert search["arguments"] == {"query": "dosa", "max_spice_level": 2}
+    assert "Masala Dosa (Regular)" in reply(events) and "Mysore" not in reply(events)
+
+
+def test_empty_search_tells_the_model_about_hidden_dishes():
+    assert "never listed" in compact("search_restaurants", [])

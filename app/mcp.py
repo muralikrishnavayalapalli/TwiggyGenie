@@ -175,12 +175,13 @@ def search_restaurants(
     query: str | None = None,
     min_spice_level: int | None = Field(default=None, ge=0, le=5),
     exclude_allergens: Allergens | None = None,
+    max_spice_level: int | None = Field(default=None, ge=0, le=5),
 ) -> list[RestaurantResult]:
     """Search restaurants in the user's saved city, with up to 3 matching dishes each.
 
     City, diet and allergens come from the profile. diet and exclude_allergens can only add
     stricter limits. query is a dish, cuisine or restaurant name. Use min_spice_level for
-    spicy food.
+    spicy food and max_spice_level for mild food.
     """
     return _run_service(
         lambda session, user, now: search_restaurants_service(
@@ -196,6 +197,7 @@ def search_restaurants(
             min_spice_level,
             now,
             exclude_allergens,
+            max_spice_level,
         )
     )
 

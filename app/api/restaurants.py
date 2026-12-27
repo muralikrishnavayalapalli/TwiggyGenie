@@ -32,6 +32,7 @@ def search(
         filters.query,
         filters.min_spice_level,
         now,
+        max_spice_level=filters.max_spice_level,
     )
 
 

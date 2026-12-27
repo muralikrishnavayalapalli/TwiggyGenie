@@ -157,3 +157,10 @@ def test_diet_mentioned_only_in_chat_limits_search(server, monkeypatch):
     events = say(server, new_user(server, diet="nonveg"), "any food, I'm vegetarian, no dairy")
     call = next(e for e in events if e["type"] == "tool_call")
     assert call["arguments"] == {"diet": "veg", "exclude_allergens": ["dairy"]}
+
+
+@pytest.mark.parametrize("params", [{"query": "less spicy"}, {"max_spice_level": 2}])
+def test_mild_search_leaves_out_spicy_dishes(params):
+    rows = client.get("/api/restaurants", headers=user(), params=params).json()
+    levels = [dish["spice_level"] for row in rows for dish in row["matching_dishes"]]
+    assert levels and max(levels) <= 2

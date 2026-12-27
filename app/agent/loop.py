@@ -5,8 +5,16 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from app.agent.llm import LLMError, complete
-from app.agent.rules import is_clear_yes, stated_allergens, stated_budget, stated_diet
+from app.agent.rules import (
+    NUMBERS,
+    is_clear_yes,
+    quantity_only,
+    stated_allergens,
+    stated_budget,
+    stated_diet,
+)
 from app.config import settings
+from app.services.commerce import MILD_LEVEL, SPICY_LEVEL, wants_mild
 
 # place_order is deliberately missing: only code calls it, after the user's own "yes".
 MODEL_TOOLS = {
@@ -79,9 +87,6 @@ def skip_duplicate_add(text: str, cart: dict, dish_id: str) -> bool:
     return already_added and not has_add_intent(text)
 
 
-NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
-
-
 def requested_quantity(text: str, fallback: int) -> int:
     """Prefer the number the user said in phrases like "make it two" or "only 1"."""
     pattern = r"\b(?:make it|only|just)\s+(\d{1,2}|one|two|three|four|five)\b"
@@ -93,6 +98,13 @@ def requested_quantity(text: str, fallback: int) -> int:
 
 def compact(name: str, data) -> str:
     """Shrink large results so a turn fits within free-tier token limits."""
+    if name == "search_restaurants" and not data:
+        # An empty list alone does not tell the model that unsafe dishes were left out.
+        return (
+            "No results. Dishes that break the user's diet or contain their allergens are never "
+            "listed, so the dish may exist but be unsafe for them. Tell the user that you found "
+            "no safe match, name the diet or allergen if they mentioned it, and offer another dish."
+        )
     if name == "search_restaurants":
         rows = sorted(data, key=lambda r: (not r["is_open"], -r["rating"]))[:4]
         return json.dumps(rows, separators=(",", ":"))
@@ -195,8 +207,12 @@ def apply_request_limits(arguments: dict, state: dict, text: str) -> dict:
     """Enforce what the user actually said, whatever the model sent."""
     arguments = {k: v for k, v in arguments.items() if k not in ("city", "diet")}
     lowered = text.lower()
-    if "spicy" in lowered:
-        arguments["min_spice_level"] = max(arguments.get("min_spice_level") or 0, 3)
+    if wants_mild(lowered):
+        arguments.pop("min_spice_level", None)
+        arguments["max_spice_level"] = MILD_LEVEL
+    elif "spicy" in lowered:
+        arguments.pop("max_spice_level", None)
+        arguments["min_spice_level"] = max(arguments.get("min_spice_level") or 0, SPICY_LEVEL)
     minutes = re.search(r"(\d{2,3})\s*min", lowered)
     if minutes:
         arguments["max_eta_minutes"] = int(minutes.group(1))
@@ -214,11 +230,33 @@ def trim_history(turns: list) -> list:
     return [*older, *turns[-1:]][-KEPT_TURNS:]
 
 
+async def handle_quantity(mcp, state: dict, text: str, item: dict, quantity: int):
+    """Change the only dish in the cart without asking the model."""
+    arguments = {"dish_id": item["dish_id"], "quantity": quantity}
+    yield event("tool_call", name="update_cart_item", arguments=arguments)
+    await call_tool(mcp, "update_cart_item", arguments)
+    yield event("tool_result", name="update_cart_item", ok=True)
+    events, reply = await preview_from_code(mcp, state, {})
+    for item in events:
+        yield item
+    said = [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+    state["turns"].append(said)
+    yield event("text", text=reply)
+
+
 async def handle_request(mcp, state: dict, text: str):
     state.pop("pending", None)
     state["limit"] = stated_budget(text) or state.get("limit")
     state["avoid"] = sorted({*state.get("avoid", []), *stated_allergens(text)})
     state["diet"] = stated_diet(text) or state.get("diet")
+    quantity = quantity_only(text)
+    if quantity:
+        items = (await call_tool(mcp, "view_cart", {}))["items"]
+        # With several dishes, "it" is unclear, so the model has to work it out or ask.
+        if len(items) == 1:
+            async for change in handle_quantity(mcp, state, text, items[0], quantity):
+                yield change
+            return
     listed = (await mcp.list_tools()).tools
     tools = [
         {

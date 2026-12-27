@@ -36,6 +36,19 @@ def is_clear_yes(text: str) -> bool:
     return bool(words) and set(words) <= _YES | _FILLER and bool(set(words) & _YES)
 
 
+NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+_QUANTITY = re.compile(
+    r"(?:please\s+)?(?:make it|change it to|only|just)\s+([1-9]\d?|one|two|three|four|five)"
+    r"(?:\s+please)?[\s.!]*"
+)
+
+
+def quantity_only(text: str) -> int | None:
+    """The number when the whole message is a quantity change, for example "make it two"."""
+    match = _QUANTITY.fullmatch(text.strip().lower())
+    return (NUMBERS.get(match.group(1)) or int(match.group(1))) if match else None
+
+
 def stated_budget(text: str) -> int | None:
     match = _BUDGET.search(text)
     return int(match.group(1).replace(",", "")) if match else None
