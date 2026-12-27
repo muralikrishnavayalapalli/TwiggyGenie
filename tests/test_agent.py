@@ -108,7 +108,8 @@ def test_update_cart_without_preview_uses_server_preview(server, monkeypatch):
     events = say(server, headers, "make it two")
     text = reply(events)
     assert "2 x" in text
-    assert "Reply yes to place this order." in text
+    assert "above your saved budget" in text
+    assert "Reply yes to approve that." in text
     assert "placed" not in text.lower()
     assert orders(server, headers) == []
 
