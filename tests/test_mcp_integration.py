@@ -26,10 +26,13 @@ def test_official_mcp_client_completes_tool_and_order_flow(server):
                 assert (await session.initialize()).serverInfo.name
                 listed = await session.list_tools()
                 names = {tool.name for tool in listed.tools}
-                expected = {"search_restaurants", "get_menu", "add_to_cart", "update_cart_item",
-                            "view_cart", "preview_order", "place_order", "track_order", "cancel_order"}
+                expected = {
+                    "search_restaurants", "get_menu", "add_to_cart", "update_cart_item",
+                    "view_cart", "preview_order", "place_order", "track_order", "cancel_order",
+                }
                 assert expected <= names
-                assert not (await session.call_tool("search_restaurants", {"query": "dosa"})).isError
+                search = await session.call_tool("search_restaurants", {"query": "dosa"})
+                assert not search.isError
                 menu = await session.call_tool("get_menu", {"restaurant_id": "R001"})
                 assert not menu.isError and menu.structuredContent["menu"]
                 added = await session.call_tool("add_to_cart", {"dish_id": "D0001"})
@@ -42,7 +45,8 @@ def test_official_mcp_client_completes_tool_and_order_flow(server):
                 )
                 assert not order.isError
                 order_id = order.structuredContent["id"]
-                assert (await session.call_tool("track_order", {"order_id": order_id})).structuredContent["id"] == order_id
+                tracked = await session.call_tool("track_order", {"order_id": order_id})
+                assert tracked.structuredContent["id"] == order_id
                 cancelled = await session.call_tool("cancel_order", {"order_id": order_id})
                 assert not cancelled.isError
                 assert cancelled.structuredContent["status"] == "CANCELLED"

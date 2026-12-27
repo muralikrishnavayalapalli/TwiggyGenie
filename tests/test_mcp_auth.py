@@ -40,9 +40,12 @@ def test_mcp_cart_and_order_access_are_isolated_per_user(server):
                 ) as (read_b, write_b, _):
                     async with ClientSession(read_b, write_b) as user_b:
                         await user_b.initialize()
-                        assert (await user_b.call_tool("view_cart", {})).structuredContent["items"] == []
-                        assert (await user_b.call_tool("track_order", {"order_id": order_id})).isError
-                        assert (await user_b.call_tool("cancel_order", {"order_id": order_id})).isError
+                        cart = await user_b.call_tool("view_cart", {})
+                        assert cart.structuredContent["items"] == []
+                        tracked = await user_b.call_tool("track_order", {"order_id": order_id})
+                        assert tracked.isError
+                        cancelled = await user_b.call_tool("cancel_order", {"order_id": order_id})
+                        assert cancelled.isError
 
     asyncio.run(run())
 

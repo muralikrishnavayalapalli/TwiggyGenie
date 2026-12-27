@@ -25,8 +25,10 @@ def test_mcp_tools_publish_typed_input_schemas_and_descriptions(server):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                expected = {"search_restaurants", "get_menu", "add_to_cart", "update_cart_item",
-                            "view_cart", "preview_order", "place_order", "track_order", "cancel_order"}
+                expected = {
+                    "search_restaurants", "get_menu", "add_to_cart", "update_cart_item",
+                    "view_cart", "preview_order", "place_order", "track_order", "cancel_order",
+                }
                 assert expected <= tools.keys()
                 for name in expected:
                     schema = tools[name].inputSchema
@@ -52,7 +54,13 @@ def test_mcp_rejects_invalid_tool_arguments(server):
         ) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                assert (await session.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 0})).isError
-                assert (await session.call_tool("search_restaurants", {"diet": "carnivore"})).isError
+                invalid_cart = await session.call_tool(
+                    "add_to_cart", {"dish_id": "D0001", "quantity": 0}
+                )
+                assert invalid_cart.isError
+                invalid_diet = await session.call_tool(
+                    "search_restaurants", {"diet": "carnivore"}
+                )
+                assert invalid_diet.isError
 
     asyncio.run(run())

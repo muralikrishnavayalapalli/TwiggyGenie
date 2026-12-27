@@ -25,7 +25,10 @@ def test_confirmation_is_user_bound_single_use_and_required(server):
             async with ClientSession(read_a, write_a) as user_a:
                 await user_a.initialize()
                 assert not (await user_a.call_tool("add_to_cart", {"dish_id": "D0001"})).isError
-                assert (await user_a.call_tool("place_order", {"confirmation_id": str(uuid4())})).isError
+                missing = await user_a.call_tool(
+                    "place_order", {"confirmation_id": str(uuid4())}
+                )
+                assert missing.isError
                 preview = await user_a.call_tool("preview_order", {})
                 confirmation_id = preview.structuredContent["confirmation_id"]
                 async with streamablehttp_client(
@@ -33,10 +36,16 @@ def test_confirmation_is_user_bound_single_use_and_required(server):
                 ) as (read_b, write_b, _):
                     async with ClientSession(read_b, write_b) as user_b:
                         await user_b.initialize()
-                        assert (await user_b.call_tool("place_order", {"confirmation_id": confirmation_id})).isError
+                        foreign = await user_b.call_tool(
+                            "place_order", {"confirmation_id": confirmation_id}
+                        )
+                        assert foreign.isError
                 placed = await user_a.call_tool("place_order", {"confirmation_id": confirmation_id})
                 assert not placed.isError
-                assert (await user_a.call_tool("place_order", {"confirmation_id": confirmation_id})).isError
+                replay = await user_a.call_tool(
+                    "place_order", {"confirmation_id": confirmation_id}
+                )
+                assert replay.isError
 
     asyncio.run(run())
 
@@ -57,7 +66,8 @@ def test_budget_and_high_value_approvals_are_enforced_by_mcp(server):
                 )
                 assert not approved.isError
                 placed = await session.call_tool(
-                    "place_order", {"confirmation_id": approved.structuredContent["confirmation_id"]}
+                    "place_order",
+                    {"confirmation_id": approved.structuredContent["confirmation_id"]},
                 )
                 assert not placed.isError
 
