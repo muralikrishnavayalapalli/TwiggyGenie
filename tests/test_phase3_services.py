@@ -6,11 +6,11 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.agent.loop import compact, skip_duplicate_add
 from app.clock import current_time
 from app.db.models import Dish, User
 from app.db.session import SessionLocal
 from app.main import app
-from app.agent.loop import compact, skip_duplicate_add
 from app.services.commerce import FILLER_WORDS, place_order, search_restaurants
 
 NOW = datetime(2026, 12, 26, 13, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
