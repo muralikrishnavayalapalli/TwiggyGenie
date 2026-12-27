@@ -4,7 +4,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.agent.loop import apply_request_limits, trim_history
+from app.agent.loop import PROMPT, apply_request_limits, trim_history
 from app.agent.rules import is_clear_yes, stated_budget
 
 
@@ -173,3 +173,23 @@ def test_history_keeps_tool_messages_only_for_the_latest_turn():
     older, latest = trim_history([turn, turn])
     assert [m["role"] for m in older] == ["user", "assistant"]
     assert latest == turn
+
+
+def test_make_it_two_updates_the_quantity_instead_of_adding(server, monkeypatch):
+    headers = new_user(server, budget=5000)
+    script(
+        monkeypatch,
+        tool("add_to_cart", dish_id="D0001"),
+        tool("preview_order"),
+        tool("add_to_cart", dish_id="D0001", quantity=1),
+        {"content": "Done."},
+    )
+    say(server, headers, "a masala dosa")
+    events = say(server, headers, "make it two")
+    assert any(e.get("name") == "update_cart_item" for e in events)
+    cart = httpx.get(f"{server}/api/cart", headers=headers).json()
+    assert [item["quantity"] for item in cart["items"]] == [2]
+
+
+def test_prompt_asks_to_name_allergy_conflicts():
+    assert "name the conflict" in PROMPT

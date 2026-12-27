@@ -190,7 +190,13 @@ FILLER_WORDS = {
     "spicy", "tasty", "to", "veg", "vegetarian", "want",
     "famous", "best", "popular", "top", "good", "near", "nearby", "around",
     "restaurant", "restaurants", "what", "are", "the", "show",
+    "lunch", "dinner", "breakfast", "meal", "light", "jain", "eggetarian", "nonveg", "non",
+    "get", "order", "please", "for", "office",
 }
+
+
+def singular(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") and word[-2] != "s" else word
 
 
 def search_restaurants(
@@ -200,7 +206,7 @@ def search_restaurants(
     # existing clients keep working.
     statement = select(Restaurant).where(Restaurant.city.ilike(user.city))
     query_words = re.findall(r"[a-z0-9]+", (query or "").casefold())
-    words = [word for word in query_words if word not in FILLER_WORDS]
+    words = [singular(word) for word in query_words if word not in FILLER_WORDS]
     name_query = " ".join(words)
     if "spicy" in query_words:
         min_spice_level = max(min_spice_level or 0, SPICY_LEVEL)

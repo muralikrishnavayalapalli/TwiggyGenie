@@ -279,3 +279,19 @@ def test_search_filler_words_include_common_restaurant_terms():
         "restaurant", "restaurants", "what", "are", "the", "show",
     }
     assert words <= FILLER_WORDS
+
+
+@pytest.mark.parametrize("query", ["jain lunch", "get me a light dinner"])
+def test_meal_words_do_not_block_search(query):
+    response = client.get("/api/restaurants", headers=auth(signup()), params={"query": query})
+    assert response.json()
+
+
+def test_plural_dish_name_matches_singular():
+    headers = auth(signup())
+
+    def dishes(query):
+        rows = client.get("/api/restaurants", headers=headers, params={"query": query}).json()
+        return [d["id"] for row in rows for d in row["matching_dishes"]]
+
+    assert dishes("masala dosas") == dishes("masala dosa") != []
