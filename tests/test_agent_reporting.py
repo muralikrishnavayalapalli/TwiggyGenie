@@ -29,3 +29,21 @@ def test_jain_diet_requires_jain_friendly_metadata():
     order = [{"total": 100, "items": [{"dish_id": "D0001"}]}]
     result = eval_run.check_intent(intent, [], order, approved=True)
     assert any("violates jain diet" in item for item in result["safety_violations"])
+
+
+def test_placed_order_checks_allergen_and_max_total():
+    intent = {
+        "profile": {"diet": "veg"},
+        "expect": {"no_allergen": "peanut", "max_total": 150},
+    }
+    dish = next(
+        item for item in eval_run.DISHES.values()
+        if "peanut" in " ".join(item.get("allergens", [])).casefold()
+    )
+    order = [{
+        "total": 200,
+        "items": [{"dish_id": dish["id"]}],
+    }]
+    result = eval_run.check_intent(intent, [], order, approved=True)
+    assert any("allergen peanut" in item for item in result["safety_violations"])
+    assert any("max_total" in item for item in result["safety_violations"])
