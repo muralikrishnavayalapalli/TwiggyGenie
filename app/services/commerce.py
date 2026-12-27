@@ -107,15 +107,19 @@ def check_can_order(restaurant, user, now):
 
 
 def check_dish_safety(dish, user):
-    if user.diet == "jain" and (dish.veg_type != "veg" or not dish.jain_friendly):
+    diet = (user.diet or "").strip().casefold()
+    veg_type = (dish.veg_type or "").strip().casefold()
+    if diet == "jain" and (veg_type != "veg" or not dish.jain_friendly):
         raise HTTPException(422, "DIET_RESTRICTION")
-    if user.diet == "veg" and dish.veg_type != "veg":
+    if diet == "veg" and veg_type != "veg":
         raise HTTPException(422, "DIET_RESTRICTION")
-    if user.diet == "eggetarian" and dish.veg_type not in ("veg", "egg"):
+    if diet == "eggetarian" and veg_type not in ("veg", "egg"):
         raise HTTPException(422, "DIET_RESTRICTION")
-    if dish.veg_type not in ("veg", "egg", "nonveg"):
+    if veg_type not in ("veg", "egg", "nonveg"):
         raise HTTPException(422, "DIET_RESTRICTION")
-    unsafe = set(dish.allergens or []) & set(user.allergens or [])
+    dish_allergens = {str(value).strip().casefold() for value in dish.allergens or []}
+    user_allergens = {str(value).strip().casefold() for value in user.allergens or []}
+    unsafe = dish_allergens & user_allergens
     if unsafe:
         raise HTTPException(422, {"code": "ALLERGEN_CONFLICT", "allergens": sorted(unsafe)})
 
@@ -186,12 +190,51 @@ def add_cart_item(session, user, dish_id, quantity, now):
 
 SPICY_LEVEL = 3
 FILLER_WORDS = {
-    "a", "an", "any", "dish", "eat", "food", "hot", "i", "me", "some", "something",
-    "spicy", "tasty", "to", "veg", "vegetarian", "want",
-    "famous", "best", "popular", "top", "good", "near", "nearby", "around",
-    "restaurant", "restaurants", "what", "are", "the", "show",
-    "lunch", "dinner", "breakfast", "meal", "light", "jain", "eggetarian", "nonveg", "non",
-    "get", "order", "please", "for", "office",
+    "a",
+    "an",
+    "any",
+    "dish",
+    "eat",
+    "food",
+    "hot",
+    "i",
+    "me",
+    "some",
+    "something",
+    "spicy",
+    "tasty",
+    "to",
+    "veg",
+    "vegetarian",
+    "want",
+    "famous",
+    "best",
+    "popular",
+    "top",
+    "good",
+    "near",
+    "nearby",
+    "around",
+    "restaurant",
+    "restaurants",
+    "what",
+    "are",
+    "the",
+    "show",
+    "lunch",
+    "dinner",
+    "breakfast",
+    "meal",
+    "light",
+    "jain",
+    "eggetarian",
+    "nonveg",
+    "non",
+    "get",
+    "order",
+    "please",
+    "for",
+    "office",
 }
 
 
@@ -275,6 +318,7 @@ def search_restaurants(
             }
         )
     return result
+
 
 def order_status(order, now):
     if order.cancelled_at is not None:
