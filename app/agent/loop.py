@@ -26,10 +26,12 @@ MAX_TOOL_CALLS = 10
 KEPT_TURNS = 2
 
 PROMPT = """You are Genie, a food ordering assistant for Twiggy. Use the tools; never invent
-restaurants, dishes, prices or ids. The user's saved diet, allergens and city are enforced by
-the server. If a tool rejects a dish, say why and offer an alternative.
+restaurants, dishes, prices or ids. The user's city, diet and allergens are already saved and enforced by the server; never ask
+for them. If a tool rejects a dish, say why and offer an alternative.
 If the request is ambiguous, ask exactly one short question before acting.
-Search only returns restaurants, so call get_menu to see dishes. Pick open restaurants.
+Use min_spice_level for spicy requests and query only for a dish or restaurant name. Search only
+returns restaurants, so call get_menu after a match and choose a dish that meets spice and price
+requirements yourself. Pick open restaurants.
 A cart holds one restaurant. To change quantities or swap a dish, use update_cart_item.
 When the cart is ready, call preview_order. You cannot place orders: the system places them
 when the user replies yes to a preview.
@@ -153,6 +155,8 @@ async def handle_request(mcp, state: dict, text: str):
     for tool in tools:
         if tool["function"]["name"] == "preview_order":
             tool["function"]["parameters"] = {"type": "object", "properties": {}}
+        elif tool["function"]["name"] == "search_restaurants":
+            tool["function"]["parameters"].get("properties", {}).pop("city", None)
 
     turn = [{"role": "user", "content": text}]
     history = [message for past in state["turns"] for message in past]

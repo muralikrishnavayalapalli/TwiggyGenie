@@ -186,16 +186,23 @@ def add_cart_item(session, user, dish_id, quantity, now):
 def search_restaurants(
     session, user, city, cuisine, diet, max_price, min_rating, max_eta, query, min_spice_level, now
 ):
-    statement = select(Restaurant).where(Restaurant.city.ilike(city or user.city))
+    statement = select(Restaurant).where(Restaurant.city.ilike(user.city))
+    query_words = (query or "").casefold().split()
+    taste_words = {"spicy", "hot", "something", "food", "tasty"}
+    name_query = " ".join(word for word in query_words if word not in taste_words).strip()
+    if "spicy" in query_words and min_spice_level is None:
+        min_spice_level = 3
     if cuisine:
         statement = statement.where(Restaurant.cuisine.ilike(f"%{cuisine}%"))
     if min_rating is not None:
         statement = statement.where(Restaurant.rating >= min_rating)
-    if query:
+    if name_query:
         statement = statement.where(
             or_(
-                Restaurant.name.ilike(f"%{query}%"),
-                Restaurant.id.in_(select(Dish.restaurant_id).where(Dish.name.ilike(f"%{query}%"))),
+                Restaurant.name.ilike(f"%{name_query}%"),
+                Restaurant.id.in_(
+                    select(Dish.restaurant_id).where(Dish.name.ilike(f"%{name_query}%"))
+                ),
             )
         )
     selected_diet = diet or user.diet
@@ -365,9 +372,6 @@ def owned_order(session, user, order_id):
     if order is None:
         raise HTTPException(404, "ORDER_NOT_FOUND")
     return order
-
-
-# Shared menu and cancel service logic will be added in a follow-up patch.
 
 
 def get_menu(session, user, restaurant_id):

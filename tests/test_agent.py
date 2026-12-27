@@ -133,3 +133,23 @@ def test_yes_without_pending_preview_does_not_call_llm(server, monkeypatch):
     text = reply(say(server, headers, "yes"))
     assert "cart is empty" in text.lower()
     assert orders(server, headers) == []
+
+
+def test_search_tool_omits_city_and_prompt_directs_profile_and_menu_selection(server, monkeypatch):
+    headers = new_user(server)
+    captured = {}
+
+    async def fake(messages, tools):
+        search = next(t for t in tools if t["function"]["name"] == "search_restaurants")
+        captured["schema"] = search["function"]["parameters"]
+        captured["prompt"] = messages[0]["content"]
+        return {"content": "I'll use your saved profile."}
+
+    monkeypatch.setattr("app.agent.loop.complete", fake)
+    reply(say(server, headers, "find spicy food"))
+    assert "city" not in captured["schema"]["properties"]
+    assert "city, diet and allergens are already saved" in captured["prompt"]
+    assert "never ask" in captured["prompt"]
+    assert "min_spice_level" in captured["prompt"]
+    assert "query only for a dish or restaurant name" in captured["prompt"]
+    assert "call get_menu" in captured["prompt"]

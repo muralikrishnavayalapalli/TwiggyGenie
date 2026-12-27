@@ -105,3 +105,18 @@ def test_checkout_requires_items():
     auth = headers(signup().json()["token"])
     assert client.post("/api/orders", headers=auth).status_code == 400
     assert client.get("/api/cart", headers=auth).status_code == 200
+
+
+def test_search_ignores_taste_words_uses_profile_city_and_spice_default():
+    auth = headers(signup(city="Hyderabad", budget=100000).json()["token"])
+    results = client.get(
+        "/api/restaurants?city=Bengaluru&query=something%20spicy%20food", headers=auth
+    )
+    assert results.status_code == 200
+    assert results.json()
+    assert all(row["city"] == "Hyderabad" for row in results.json())
+    spicy = client.get("/api/restaurants?query=spicy", headers=auth).json()
+    assert spicy
+    for row in spicy:
+        menu = client.get(f"/api/restaurants/{row['id']}", headers=auth).json()["menu"]
+        assert any(d["spice_level"] >= 3 for d in menu)
