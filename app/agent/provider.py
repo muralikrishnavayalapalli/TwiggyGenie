@@ -1,7 +1,5 @@
 """OpenAI-compatible chat completions client used by the Genie agent."""
 
-import json
-
 import httpx
 
 from app.config import settings
