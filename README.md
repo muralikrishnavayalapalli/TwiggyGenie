@@ -41,6 +41,27 @@ alembic check
 pytest
 ```
 
+## Test login
+
+Web app: `demo@example.com` with password `DemoPass123` (Bengaluru, vegetarian, budget Rs 500).
+You can also sign up with any email. For MCP, use a token from the next section.
+
+The free server sleeps when idle, so the first request can take about a minute.
+
+## Feature status
+
+| Requirement | Status |
+|---|---|
+| M1 Auth and profile | Done |
+| M2 Commerce API and order simulator | Done |
+| M3 MCP server | Done |
+| M4 Genie agent | Done; limited testing of dish swaps |
+| M5 Guardrails in code | Done |
+| M6 Evals | Script done; see the report for how many intents have run |
+| G1 Streaming and tool trace | Done; replies arrive as whole messages |
+| G2 Preference memory | Not built |
+| G3 Live order tracking | Done |
+
 ## Get a test token
 
 `POST /api/eval/token` creates a new user with the given profile and returns a bearer token.
@@ -182,3 +203,18 @@ Gaps in the dataset that affect the sample intents:
 - Mumbai, Hyderabad and Chennai have no vegetarian dessert up to Rs 150 without tree nuts.
 - Fish Fry has no allergens listed, and there is no fish allergen in the data.
 - Only one sample intent has a budget, so the others use the default of Rs 500.
+
+## AI usage log
+
+AI assistants (ChatGPT and Claude) were used heavily in this project.
+
+| Work | How AI was used | My part |
+|---|---|---|
+| Planning | Broke the brief into phases and prompts | Chose the stack, order and scope |
+| Code and tests | Wrote most of the code as commits and patches | Applied, ran and merged them |
+| Debugging | Traced CI, search, LLM and eval failures | Tested the live app and supplied logs |
+| Docs | Drafted the README and architecture notes | Checked them against the running app |
+
+Examples of problems found by testing: the model once claimed an order was placed without calling
+any tool, search used the slowest dish on a menu for delivery time, and the model sent broken JSON
+for `preview_order`. Each is now handled in code.

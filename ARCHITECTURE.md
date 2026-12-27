@@ -27,6 +27,19 @@ It is one FastAPI process. The REST routes and MCP tools are thin and call the s
 | `app/web/index.html` | Web page, plain HTML and JavaScript |
 | `evals/run.py` | Evaluation script |
 
+## Data model
+
+| Table | Holds | Linked to |
+|---|---|---|
+| `restaurants` | City, cuisine, location, opening hours, rating | |
+| `dishes` | Price, diet type, allergens, spice, prep time | restaurant |
+| `users` | Email, password hash, city, diet, allergens, budget, address | |
+| `auth_tokens` | Token hash and expiry | user |
+| `carts`, `cart_items` | One cart per user and its dishes | user, dish |
+| `order_confirmations` | Cart hash, total, approvals, used flag | user |
+| `orders`, `order_items` | Total, time and the price paid per dish | user, restaurant |
+| `conversations` | Recent chat turns and the waiting preview | user |
+
 ## Data and access
 
 - Passwords use salted PBKDF2. Bearer tokens are random, stored only as SHA-256 hashes, and expire.
